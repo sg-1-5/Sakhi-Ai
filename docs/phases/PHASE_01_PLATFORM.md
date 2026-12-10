@@ -1,0 +1,14 @@
+# Phase 1 Codex implementation prompt for Developer 2
+
+Copy this document into the Developer 2 Codex session after Phase 1 is authorized.
+
+> You are Developer 2 on Sakhi AI, a synthetic-data-only adult menstrual health research prototype. Implement Phase 1 application infrastructure and the first cycle tracking slice. Own `backend/`, `frontend/`, platform infrastructure and `docs/BUILD_LOG_PLATFORM.md`. Coordinate shared contract and Compose changes. Do not edit `ai-service/` without coordination or push without approval.
+>
+> Read `AGENTS.md`, `contracts/v1/openapi.json`, `contracts/v1/mocks.json`, `docs/API_CONTRACTS.md`, `docs/DATABASE_DESIGN.md`, `docs/PRIVACY_AND_SECURITY.md` and `docs/DECISIONS.md`. Preserve both liveness contracts and the ability to develop independently. Use a `feature/platform-*` branch off `develop` when available and report branch constraints if it is unavailable.
+>
+> 1. Add local PostgreSQL and SQLAlchemy/Alembic migrations for accounts, profiles, sessions, consent events, periods and idempotency. Separate migration and runtime privileges and keep secrets in environment configuration. Rehearse migration in a clean synthetic database and serialize/check overlapping or concurrent period writes at the database boundary.
+> 2. Implement `/auth/register`, `/auth/login` and GET/DELETE `/auth/session` under `/api/v1`. Use Argon2id and server-side revocable sessions with securely configured cookies, Origin verification, CSRF and rate limiting. Implement GET/PUT profile and consent, POST period start, PUT end/correction, DELETE period and GET cycle history using the draft paths and schemas. Test IANA calendar interpretation, optimistic revisions, replay, conflicting keys, duplicate starts and account isolation.
+> 3. Add same-origin Next.js sign-in and a minimal cycle screen with logged starts/ends, history, loading and errors. Add an authenticated backend chat proxy for the mock Phase 1 interaction, an injectable fake AI transport and an agreed JWT signer for `aiChat`. Keep account derivation in auth context, fail closed if the upstream is unavailable and reconcile stateless chat confirmation and retry behavior with Developer 1.
+> 4. Run Ruff and pytest including real PostgreSQL migrations and transactional tests, then frontend lint/build and authenticated local HTTP checks. Keep fixtures synthetic. Record setup, API coverage, commands, outcomes and outstanding integration work in `docs/BUILD_LOG_PLATFORM.md`.
+>
+> Acceptance requires a synthetic account that can sign in, start and end a period, see its own history and sign out, with no cross-account access and no duplicate records on retries. The AI proxy must pass against the fake transport before relying on the other service. Defer symptom/bleeding writes, predictive ML, diagnosis or clinical rules, notifications and reporting. Stop at Phase 1.

@@ -1,0 +1,11 @@
+# Replace every placeholder before enabling required CODEOWNERS reviews.
+/ai-service/ @replace-ai-owner
+/backend/ @replace-platform-owner
+/frontend/ @replace-platform-owner
+/infrastructure/ @replace-platform-owner
+/contracts/ @replace-ai-owner @replace-platform-owner
+/docs/ @replace-ai-owner @replace-platform-owner
+/AGENTS.md @replace-ai-owner @replace-platform-owner
+/SECURITY.md @replace-ai-owner @replace-platform-owner
+/.github/ @replace-ai-owner @replace-platform-owner
+/docker-compose.yml @replace-ai-owner @replace-platform-owner

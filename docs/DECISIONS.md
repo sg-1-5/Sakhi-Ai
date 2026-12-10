@@ -1,0 +1,21 @@
+# Architecture decisions
+
+| ID | Status | Decision and trade-off |
+| --- | --- | --- |
+| ADR-001 | Accepted | Two FastAPI services and one Next.js frontend in a monorepo. Contracts enable separate work while introducing network failure and versioning concerns. |
+| ADR-002 | Accepted | Canonical health records and identity live in the platform backend. Scoped APIs cost an additional hop and keep LLM-facing code away from databases containing canonical records. |
+| ADR-003 | Accepted | SQL dates for observations, IANA zone for interpretation and UTC for operational timestamps. Missing records stay unknown. |
+| ADR-004 | Accepted for development design | Share a local PostgreSQL instance when needed with isolated schemas and roles. Independent production databases remain an option if isolation or scaling calls for them. |
+| ADR-005 | Accepted | Phase 0 uses Python 3.12, Node 22, FastAPI and Next.js with Tailwind. Defer shadcn/ui, database packages, LangGraph, vector storage, ML and workers until their features. Separate development dependency lists keep runtime images smaller. |
+| ADR-006 | Accepted for contract draft | Use browser sessions plus CSRF and short-lived asymmetric service delegations. Key rotation, proxy placement and session storage enter Phase 1. |
+| ADR-007 | Accepted | Version the design OpenAPI separately from runtime FastAPI docs. Validate fixtures in CI. Cross-review contract changes and add runtime conformance checks as routes become live. |
+| ADR-008 | Accepted | Use a deterministic safety gate ahead of optional agent execution. Clinical thresholds and emergency wording remain outside Phase 0. |
+
+## Open decisions
+
+- Owners and GitHub branch protections, plus permanent private incident intake.
+- Token TTL beyond the initial service maximum, key storage and rotation procedure, browser session lifetimes, local HTTPS workflow and production deployment boundaries.
+- Cross-service export and purge job contract, retention and idempotency windows, backup expiry, target jurisdictions, provider/vendor terms, report expirations and notification channels.
+- Clinical review ownership, approved rules and escalation copy, license-approved corpus, embedding model and evaluation targets.
+- Minimum history and prediction interval target, with a policy for ambiguous logging gaps.
+- Post-Phase 0 deployment target, storage/key management, observability and dependency locking policy for Python.

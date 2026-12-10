@@ -1,0 +1,4225 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Sakhi AI Phase 0 Contract",
+    "version": "1.0.0-draft"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8000"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "backendHealth",
+        "description": "Independent unauthenticated liveness on each service. Contains no user data.",
+        "x-owner": "shared",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          },
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register",
+        "description": "Public with Origin allowlist and rate limits. Normalized email unique. Does not sign in.",
+        "x-owner": "platform",
+        "security": [],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "description": "Origin validation and rate limiting. On success set host-only Secure HttpOnly SameSite=Lax session cookie. Generic 401 for invalid credentials. Issue a fresh session for each successful login. Retrying is a fresh attempt.",
+        "x-owner": "platform",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "delete": {
+        "operationId": "logout",
+        "description": "Revoke current session and expire cookie. A repeat with missing or expired session returns 204 after Origin check. No idempotency key.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          },
+          {}
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "get": {
+        "operationId": "currentSession",
+        "description": "Return active account, expiry and session-bound CSRF token. Never cache.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "description": "Read current account profile.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateProfile",
+        "description": "Replace display name, IANA timezone and supported locale for current account.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAccount",
+        "description": "Require recent authentication; disable access and create a durable cross-service deletion job before returning. Do not keep an exportable health snapshot for replay.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/consents": {
+      "get": {
+        "operationId": "listConsents",
+        "description": "Get effective consent per scope. Missing scope means denied.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Consent"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setConsent",
+        "description": "Upsert one scope. Require current policy version. Revocation denies future use immediately on the authorization path and schedules purge or cancellation.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentChange"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/periods": {
+      "post": {
+        "operationId": "startPeriod",
+        "description": "Create start in trusted account. Date cannot be future locally. Reject same start, overlaps, or a second open period.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Period"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodStart"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/periods/{period_id}/end": {
+      "put": {
+        "operationId": "endPeriod",
+        "description": "Close an owned open period. End is inclusive and between start and today in the record timezone. A different second end conflicts; use correction.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Period"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "period_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodEnd"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/periods/{period_id}": {
+      "put": {
+        "operationId": "correctPeriod",
+        "description": "Atomic replacement for an owned period with matching revision and the same date and overlap rules as creation.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Period"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "period_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePeriod",
+        "description": "Delete owned period when If-Match matches its revision. Replay exact prior result. Recompute derived features.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "period_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "\"1\"",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/cycles": {
+      "get": {
+        "operationId": "cycleHistory",
+        "description": "Newest starts first with stable opaque cursor. Only owned observations.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/symptoms": {
+      "post": {
+        "operationId": "logSymptom",
+        "description": "Date cannot be in the future locally. Use owner account; omitted severity means unknown.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Symptom"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SymptomInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bleeding": {
+      "post": {
+        "operationId": "logBleeding",
+        "description": "Date cannot be in the future locally. Require flow, overflow, leakage count or product change count. Product counts require an observation window. Record each measure separately.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bleeding"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BleedingInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/predictions/next-period": {
+      "get": {
+        "operationId": "cyclePrediction",
+        "description": "Use owned observed history through as_of. Estimate and interval fields null when history is insufficient. Never return fertility guidance.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/anomalies/cycle": {
+      "get": {
+        "operationId": "anomaly",
+        "description": "Compare owned observed cycles. Without a confirmed start, a passed range may prompt a check-in; absence stays unknown.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anomaly"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/chat/messages": {
+      "post": {
+        "operationId": "chat",
+        "description": "Verify account and conversation ownership before forwarding. Confirm only an account-bound, single-use, unexpired proposal; confirmation is never inferred from model output.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/conversations": {
+      "get": {
+        "operationId": "conversations",
+        "description": "List own retained conversations, newest activity first.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversations"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/chat/conversations/{conversation_id}/messages": {
+      "get": {
+        "operationId": "messages",
+        "description": "List owned retained messages by creation order. Foreign IDs appear absent.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Messages"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/memories": {
+      "get": {
+        "operationId": "listMemories",
+        "description": "List own consented semantic memories via AI service.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memories"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/memories/{memory_id}": {
+      "patch": {
+        "operationId": "correctMemory",
+        "description": "Correct own semantic memory at expected revision; require consent and replace derived embedding.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMemory",
+        "description": "Delete own semantic memory and derivatives even after consent ends.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences": {
+      "get": {
+        "operationId": "notifications",
+        "description": "Read own reminder settings.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/preferences/{kind}": {
+      "put": {
+        "operationId": "setNotification",
+        "description": "Replace one owned channel-independent setting. Kind must match path. Enabling needs consent; use IANA timezone, local clock and discreet=true for external channels.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreference"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "period_check_in",
+              "enum": [
+                "period_check_in",
+                "symptom_follow_up"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreference"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports": {
+      "post": {
+        "operationId": "requestReport",
+        "description": "Queue an owned report. Window inclusive, ordered, up to 366 dates. Generation uses current permissions.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/{report_id}": {
+      "get": {
+        "operationId": "getReport",
+        "description": "Get owned job status; foreign IDs appear absent.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}/content": {
+      "get": {
+        "operationId": "downloadReport",
+        "description": "Authenticated download for ready owned reports. Return requested format and no-store attachment.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportContent"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/profile/export": {
+      "get": {
+        "operationId": "exportAccount",
+        "description": "Require recent authentication. Cross-service JSON export of retained user data; dependency failures return 503 rather than partial success.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Export"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/internal/v1/chat/messages": {
+      "post": {
+        "operationId": "aiChat",
+        "description": "Backend caller with delegated account subject. Return typed proposals for backend registration. Confirm only with account-bound proposal ID, stable action key and a backend-issued grant in X-Action-Grant. Phase 1 adapter uses a deterministic reply with no proposal or clinical output.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:run"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalChatReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": false,
+            "description": "Required only when confirming a proposal. Forward to the canonical tool unchanged.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatInput"
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/internal/v1/chat/conversations": {
+      "get": {
+        "operationId": "aiConversations",
+        "description": "Backend service and delegated owner required.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversations"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ],
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/internal/v1/chat/conversations/{conversation_id}/messages": {
+      "get": {
+        "operationId": "aiMessages",
+        "description": "Backend service and delegated owner required.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Messages"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ],
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/internal/v1/memories": {
+      "get": {
+        "operationId": "aiMemoryList",
+        "description": "Require backend caller, delegated owner and current consent.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memories"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ],
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/internal/v1/memories/{memory_id}": {
+      "patch": {
+        "operationId": "aiMemoryCorrect",
+        "description": "Require backend caller, delegated owner and current consent. Enforce expected revision.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:write"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCorrection"
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "aiMemoryDelete",
+        "description": "Require backend caller and delegated owner. Allow after revocation.",
+        "x-owner": "ai",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:delete"
+            ]
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ]
+      }
+    },
+    "/internal/v1/cycles": {
+      "get": {
+        "operationId": "aiHistory",
+        "description": "AI caller with delegated account and approved history tool grant. Return minimum scoped health data.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "cycles:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/internal/v1/periods": {
+      "post": {
+        "operationId": "aiStartPeriod",
+        "description": "AI caller with delegated account and single-use backend-issued grant bound to operation, payload and idempotency key. Backend revalidates dates and owns transaction.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "periods:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Period"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": true,
+            "description": "Opaque one-use backend grant bound to subject, exact tool operation, payload and idempotency key. Never returned to the browser.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodStart"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/periods/{period_id}/end": {
+      "put": {
+        "operationId": "aiEndPeriod",
+        "description": "AI caller and same backend confirmation controls as period start. Resource must belong to delegated owner.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "periods:write"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Period"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "period_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "00000000-0000-4000-8000-000000000001",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": true,
+            "description": "Opaque one-use backend grant bound to subject, exact tool operation, payload and idempotency key. Never returned to the browser.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodEnd"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/symptoms": {
+      "post": {
+        "operationId": "aiLogSymptom",
+        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "symptoms:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Symptom"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": true,
+            "description": "Opaque one-use backend grant bound to subject, exact tool operation, payload and idempotency key. Never returned to the browser.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SymptomInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/bleeding": {
+      "post": {
+        "operationId": "aiLogBleeding",
+        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "bleeding:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bleeding"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "synthetic-operation-001",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": true,
+            "description": "Opaque one-use backend grant bound to subject, exact tool operation, payload and idempotency key. Never returned to the browser.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BleedingInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/predictions/next-period": {
+      "get": {
+        "operationId": "aiReadPrediction",
+        "description": "AI caller with delegated account and approved prediction grant.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "prediction:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/internal/v1/anomalies/cycle": {
+      "get": {
+        "operationId": "aiReadAnomaly",
+        "description": "AI caller with delegated account and approved anomaly grant.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "anomaly:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anomaly"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sakhi_session"
+      },
+      "csrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token"
+      },
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "not_found",
+            "pattern": "^[a-z_]+$"
+          },
+          "message": {
+            "type": "string",
+            "example": "Resource unavailable."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "service"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "ok",
+            "enum": [
+              "ok"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "example": "backend",
+            "enum": [
+              "backend",
+              "ai-service"
+            ]
+          }
+        }
+      },
+      "Credentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "demo@example.test",
+            "format": "email",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "example": "synthetic-password-2030",
+            "minLength": 15,
+            "maxLength": 128,
+            "writeOnly": true
+          }
+        }
+      },
+      "Account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "email"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "example": "demo@example.test",
+            "format": "email",
+            "maxLength": 254
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user",
+          "expires_at",
+          "csrf_token"
+        ],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/Account"
+          },
+          "expires_at": {
+            "type": "string",
+            "example": "2030-03-09T09:00:00Z",
+            "format": "date-time"
+          },
+          "csrf_token": {
+            "type": "string",
+            "example": "synthetic-example-token",
+            "minLength": 1
+          }
+        }
+      },
+      "ProfileUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "display_name",
+          "timezone",
+          "locale"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "example": "Synthetic demo",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "type": "string",
+            "example": "en",
+            "enum": [
+              "en",
+              "hi",
+              "hi-Latn"
+            ]
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "display_name",
+          "timezone",
+          "locale"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": "string",
+            "example": "Synthetic demo",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locale": {
+            "type": "string",
+            "example": "en",
+            "enum": [
+              "en",
+              "hi",
+              "hi-Latn"
+            ]
+          }
+        }
+      },
+      "ConsentChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "granted",
+          "policy_version"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "example": "semantic_memory",
+            "enum": [
+              "semantic_memory",
+              "reminders",
+              "history_retention"
+            ]
+          },
+          "granted": {
+            "type": "boolean",
+            "example": false
+          },
+          "policy_version": {
+            "type": "string",
+            "example": "v1",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      },
+      "Consent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "granted",
+          "policy_version",
+          "updated_at",
+          "revision"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "example": "semantic_memory",
+            "enum": [
+              "semantic_memory",
+              "reminders",
+              "history_retention"
+            ]
+          },
+          "granted": {
+            "type": "boolean",
+            "example": false
+          },
+          "policy_version": {
+            "type": "string",
+            "example": "v1",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2030-03-09T09:00:00Z",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "PeriodStart": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "PeriodEnd": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          }
+        }
+      },
+      "Period": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "start_date",
+          "end_date",
+          "timezone",
+          "source",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "start_date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "2030-03-09",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "source": {
+            "type": "string",
+            "example": "manual",
+            "enum": [
+              "manual",
+              "confirmed_chat",
+              "import"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "PeriodCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start_date",
+          "end_date",
+          "timezone",
+          "expected_revision"
+        ],
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "2030-03-09",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "expected_revision": {
+            "type": "integer",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "CycleHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "synthetic-example-token",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HistoryWindow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from_date",
+          "through_date"
+        ],
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          },
+          "through_date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          }
+        }
+      },
+      "SymptomInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "kind"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "example": "cramps",
+            "enum": [
+              "cramps",
+              "pain",
+              "mood",
+              "fatigue",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "integer",
+            "example": 4,
+            "minimum": 0,
+            "maximum": 10
+          },
+          "note": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        }
+      },
+      "Symptom": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "observation",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "observation": {
+            "$ref": "#/components/schemas/SymptomInput"
+          },
+          "source": {
+            "type": "string",
+            "example": "manual",
+            "enum": [
+              "manual",
+              "confirmed_chat",
+              "import"
+            ]
+          }
+        }
+      },
+      "BleedingInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date",
+            "description": "User-reported local calendar date, resolved using the event time zone."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "flow": {
+            "type": "string",
+            "example": "heavy",
+            "enum": [
+              "heavy",
+              "light",
+              "moderate",
+              "spotting",
+              "unknown"
+            ]
+          },
+          "overflow": {
+            "type": "boolean",
+            "example": false
+          },
+          "leakage_count": {
+            "type": "integer",
+            "example": 2,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "product_type": {
+            "type": "string",
+            "example": "pad",
+            "enum": [
+              "pad",
+              "tampon",
+              "cup",
+              "disc",
+              "other"
+            ]
+          },
+          "product_change_count": {
+            "type": "integer",
+            "example": 3,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "observation_minutes": {
+            "type": "integer",
+            "example": 720,
+            "minimum": 1,
+            "maximum": 1440
+          }
+        }
+      },
+      "Bleeding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "observation",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "observation": {
+            "$ref": "#/components/schemas/BleedingInput"
+          },
+          "source": {
+            "type": "string",
+            "example": "manual",
+            "enum": [
+              "manual",
+              "confirmed_chat",
+              "import"
+            ]
+          }
+        }
+      },
+      "Prediction": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "as_of",
+          "expected_start",
+          "lower_date",
+          "upper_date",
+          "target_coverage",
+          "model_version",
+          "observed_cycles"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "estimated",
+            "enum": [
+              "estimated",
+              "insufficient_history"
+            ]
+          },
+          "as_of": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date"
+          },
+          "expected_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "2030-03-09",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lower_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "2030-03-09",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upper_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "2030-03-09",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_coverage": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "example": 80,
+                "minimum": 1,
+                "maximum": 99
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "v1",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_cycles": {
+            "type": "integer",
+            "example": 6,
+            "minimum": 0
+          }
+        }
+      },
+      "Anomaly": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "as_of",
+          "status",
+          "comparison_cycles"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "example": "2030-03-09",
+            "format": "date"
+          },
+          "status": {
+            "type": "string",
+            "example": "unknown",
+            "enum": [
+              "unknown",
+              "within_personal_range",
+              "early_observed",
+              "late_observed",
+              "variation_observed",
+              "check_in_due"
+            ]
+          },
+          "comparison_cycles": {
+            "type": "integer",
+            "example": 6,
+            "minimum": 0
+          }
+        }
+      },
+      "ChatInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "confirm_proposal_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "summary": {
+            "type": "string",
+            "example": "Synthetic demo",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      },
+      "Citation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "url"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Synthetic demo",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "url": {
+            "type": "string",
+            "example": "https://example.test/synthetic-reference",
+            "format": "uri"
+          }
+        }
+      },
+      "ChatReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "message_id",
+          "reply",
+          "status",
+          "proposal",
+          "citations"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "status": {
+            "type": "string",
+            "example": "mock",
+            "enum": [
+              "mock",
+              "answered",
+              "needs_confirmation",
+              "safety",
+              "unavailable"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Proposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          }
+        }
+      },
+      "Conversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2030-03-09T09:00:00Z",
+            "format": "date-time"
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "role",
+          "content",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "example": "user",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2030-03-09T09:00:00Z",
+            "format": "date-time"
+          }
+        }
+      },
+      "Conversations": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "synthetic-example-token",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Messages": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "synthetic-example-token",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Memory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "content",
+          "revision",
+          "provenance"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "revision": {
+            "type": "integer",
+            "example": 1,
+            "minimum": 1
+          },
+          "provenance": {
+            "type": "string",
+            "example": "user_confirmed",
+            "enum": [
+              "user_confirmed"
+            ]
+          }
+        }
+      },
+      "Memories": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "example": "synthetic-example-token",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MemoryCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "content",
+          "expected_revision"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "expected_revision": {
+            "type": "integer",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "NotificationPreference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "timezone",
+          "local_time",
+          "discreet",
+          "kind"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "local_time": {
+            "type": "string",
+            "example": "20:00",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "discreet": {
+            "type": "boolean",
+            "example": false
+          },
+          "kind": {
+            "type": "string",
+            "example": "period_check_in",
+            "enum": [
+              "period_check_in",
+              "symptom_follow_up"
+            ]
+          }
+        }
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreference"
+            }
+          }
+        }
+      },
+      "ReportInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window",
+          "format"
+        ],
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/HistoryWindow"
+          },
+          "format": {
+            "type": "string",
+            "example": "json",
+            "enum": [
+              "json",
+              "pdf"
+            ]
+          }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "example": "queued",
+            "enum": [
+              "queued",
+              "ready",
+              "failed"
+            ]
+          }
+        }
+      },
+      "ReportContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window",
+          "periods",
+          "symptoms",
+          "bleeding"
+        ],
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/HistoryWindow"
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            }
+          },
+          "symptoms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Symptom"
+            }
+          },
+          "bleeding": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bleeding"
+            }
+          }
+        }
+      },
+      "Export": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile",
+          "consents",
+          "periods",
+          "symptoms",
+          "bleeding",
+          "memories",
+          "conversations",
+          "messages",
+          "notifications"
+        ],
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "consents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Consent"
+            }
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            }
+          },
+          "symptoms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Symptom"
+            }
+          },
+          "bleeding": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bleeding"
+            }
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreference"
+            }
+          }
+        }
+      },
+      "Deletion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "id"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "scheduled",
+            "enum": [
+              "scheduled",
+              "complete"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          }
+        }
+      },
+      "InternalProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "summary",
+          "expires_at",
+          "mutation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "summary": {
+            "type": "string",
+            "example": "Synthetic demo",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "expires_at": {
+            "type": "string",
+            "example": "2030-03-09T09:00:00Z",
+            "format": "date-time"
+          },
+          "mutation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "payload"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "start_period"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/PeriodStart"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "payload",
+                  "period_id"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "end_period"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/PeriodEnd"
+                  },
+                  "period_id": {
+                    "type": "string",
+                    "example": "00000000-0000-4000-8000-000000000001",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "payload"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "log_symptom"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/SymptomInput"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "payload"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "log_bleeding"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/BleedingInput"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "InternalChatReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "message_id",
+          "reply",
+          "status",
+          "proposal",
+          "citations"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "status": {
+            "type": "string",
+            "example": "mock",
+            "enum": [
+              "mock",
+              "answered",
+              "needs_confirmation",
+              "safety",
+              "unavailable"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InternalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Error403": {
+        "description": "Scope, origin, consent or CSRF denied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Conflict or idempotency replay mismatch",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "Invalid input",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "Rate limited",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Dependency unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Authentication failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Resource unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}
