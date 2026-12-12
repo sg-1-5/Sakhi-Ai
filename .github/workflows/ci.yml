@@ -6,6 +6,13 @@ on:
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
+  POSTGRES_DB: sakhi_ci
+  POSTGRES_ADMIN_USER: sakhi_admin
+  POSTGRES_ADMIN_PASSWORD: synthetic-ci-admin-password
+  POSTGRES_RUNTIME_USER: sakhi_runtime
+  POSTGRES_RUNTIME_PASSWORD: synthetic-ci-runtime-password
+  POSTGRES_MIGRATION_USER: sakhi_migrator
+  POSTGRES_MIGRATION_PASSWORD: synthetic-ci-migrator-password
 
 permissions:
   contents: read
@@ -31,6 +38,39 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m ruff check .
       - run: python -m pytest -q
+
+  backend-database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: sakhi_test
+          POSTGRES_USER: sakhi_migrator
+          POSTGRES_PASSWORD: synthetic-ci-only-password
+        options: >-
+          --health-cmd "pg_isready -U sakhi_migrator -d sakhi_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+        ports:
+          - 5432:5432
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      TEST_DATABASE_MIGRATION_URL: postgresql+psycopg://sakhi_migrator:synthetic-ci-only-password@127.0.0.1:5432/sakhi_test
+      TEST_DATABASE_URL: postgresql+psycopg://sakhi_migrator:synthetic-ci-only-password@127.0.0.1:5432/sakhi_test
+      TEST_DATABASE_RUNTIME_ROLE: sakhi_migrator
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests/test_database.py
 
   frontend:
     runs-on: ubuntu-latest

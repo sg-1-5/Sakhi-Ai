@@ -1,4 +1,10 @@
 *
 !requirements.txt
+!requirements-migrations.txt
 !app/
 !app/*.py
+!alembic.ini
+!alembic/
+!alembic/*.py
+!alembic/versions/
+!alembic/versions/*.py
