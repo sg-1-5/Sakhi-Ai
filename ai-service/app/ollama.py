@@ -23,11 +23,23 @@ class OllamaChatProvider:
         self._client = client
 
     async def generate(self, content: str, /) -> str:
+        reply = await self._generate(SAKHI_SYSTEM_PROMPT_V1, content)
+        return reply.strip()
+
+    async def generate_json(
+        self, system_prompt: str, content: str, schema: dict[str, object], /
+    ) -> str:
+        """Accept the experiment's application-owned prompt and output schema."""
+        return await self._generate(system_prompt, content, schema)
+
+    async def _generate(
+        self, system_prompt: str, content: str, schema: dict[str, object] | None = None
+    ) -> str:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.timeout_seconds
         try:
             async with asyncio.timeout_at(deadline):
-                reply = await self._request_reply(content)
+                reply = await self._request_reply(system_prompt, content, schema)
         except (
             TimeoutError,
             httpx.HTTPError,
@@ -40,12 +52,14 @@ class OllamaChatProvider:
             raise OllamaUnavailable
         return reply
 
-    async def _request_reply(self, content: str) -> str:
+    async def _request_reply(
+        self, system_prompt: str, content: str, schema: dict[str, object] | None
+    ) -> str:
         settings = self._settings
-        payload = {
+        payload: dict[str, object] = {
             "model": settings.model,
             "messages": [
-                {"role": "system", "content": SAKHI_SYSTEM_PROMPT_V1},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": content},
             ],
             "stream": False,
@@ -55,6 +69,8 @@ class OllamaChatProvider:
                 "num_ctx": settings.context_limit,
             },
         }
+        if schema is not None:
+            payload["format"] = schema
         async with self._client.stream("POST", "/api/chat", json=payload) as response:
             response.raise_for_status()
             media_type = response.headers.get("content-type", "").split(";", 1)[0]
@@ -89,7 +105,7 @@ class OllamaChatProvider:
             raise OllamaUnavailable
         # Reject unpaired surrogates before the API attempts UTF-8 serialization.
         text.encode("utf-8")
-        return text.strip()
+        return text
 
 
 @asynccontextmanager
