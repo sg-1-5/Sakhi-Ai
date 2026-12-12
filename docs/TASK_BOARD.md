@@ -9,7 +9,7 @@
 | P1-A1 | Developer 1 | Awaiting authorization | Strict AI chat request/reply DTOs and deterministic fake adapter |
 | P1-A2 | Developer 1 | Awaiting authorization | Verify service delegation and scope, add fail-closed tests, timeout and dependency-error mapping |
 | P1-A3 | Developer 1 | Awaiting authorization | Document how platform tests can inject mocks and how AI can test with a fake signer |
-| P1-P1 | Developer 2 | Awaiting authorization | Local PostgreSQL, SQLAlchemy/Alembic and initial schema with runtime permissions |
+| P1-P1 | Developer 2 | Delivered; local PostgreSQL verification passed | Local PostgreSQL, SQLAlchemy/Alembic and initial schema with runtime permissions |
 | P1-P2 | Developer 2 | Awaiting authorization | Accounts, sessions, profile/consent and cycle write/history endpoints |
 | P1-P3 | Developer 2 | Awaiting authorization | Next.js account/cycle UI, backend AI proxy and fake AI transport |
 | P1-P4 | Developer 2 | Awaiting authorization | PostgreSQL migration and concurrent write tests, account isolation, frontend verification |
