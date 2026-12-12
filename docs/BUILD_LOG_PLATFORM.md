@@ -82,3 +82,26 @@ Verified the existing persistence implementation on `feature/platform-phase-1` w
 - A fresh database granted runtime DML on tables but not `USAGE` on the `public` schema. Added the missing schema grant to the initial migration; the bootstrap configuration had masked this defect on the development database.
 - PostgreSQL tests now locate `alembic.ini` relative to the backend test file rather than the test runner working directory, assert migration reapplication actually recreates `accounts`, and test that the runtime role cannot create schema objects.
 - Added `path_separator = os` to the Alembic configuration, eliminating the observed Alembic deprecation warning.
+
+## Sprint 1C CI failure resolution · 2026-12-12
+
+Investigated pull request #2 failures using the supplied GitHub Actions logs because GitHub CLI is not installed on this workstation. No hosted rerun has been requested or claimed as passing.
+
+### Confirmed root causes and fixes
+
+- **`backend-database`:** the workflow configured PostgreSQL's service user as `sakhi_migrator` and also used that same superuser as the runtime test role. The runtime-DDL-denial test therefore correctly failed with “DID NOT RAISE ProgrammingError.” The workflow now creates a distinct synthetic `sakhi_runtime` login before tests, uses it for `TEST_DATABASE_URL`, and identifies it as `TEST_DATABASE_RUNTIME_ROLE`. The migration role remains the database owner for migration setup.
+- **`integration`:** the Ubuntu runner completed Compose startup and both health requests, then failed with exit code 127 because `rg` is not installed on the hosted runner. Replaced that page-content assertion with POSIX `grep --quiet`, which is available on `ubuntu-latest`. This does not weaken the assertion.
+
+`infrastructure/postgres/init-roles.sh` was checked as LF-only; its local container execution had already succeeded, so Windows line endings were not a cause.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Workflow inspection and supplied hosted logs | Confirmed the two independent root causes above. |
+| `docker compose --profile migrations config --quiet` | Passed. |
+| `python -m ruff check app tests alembic` | Passed. |
+| `python -m pytest -q tests -p no:cacheprovider` | 1 passed, 7 skipped; database tests correctly require explicit disposable database URLs on the host. |
+| `python -m unittest discover -s contracts -v` | 2 passed. |
+| PostgreSQL integration suite in the Compose network | **7 passed, 0 failed, 0 skipped** in 3.73s. |
+| `docker compose up --build --wait --wait-timeout 120` | Passed: PostgreSQL, backend, AI service, and frontend all became healthy. |
+| Local HTTP checks | Backend and AI health replies passed; frontend content check passed with `curl.exe`. Windows PowerShell `Invoke-WebRequest` raised a local null-reference error and was not used for the final assertion. |
+| `git diff --check` | Passed. |
