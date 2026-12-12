@@ -3,7 +3,8 @@ from typing import Literal
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-app = FastAPI(title="Sakhi AI Service", version="0.1.0")
+from app.chat_api import ChatHTTPError, chat_error_response
+from app.chat_api import router as chat_router
 
 
 class HealthResponse(BaseModel):
@@ -11,6 +12,16 @@ class HealthResponse(BaseModel):
     service: Literal["ai-service"] = "ai-service"
 
 
-@app.get("/health", response_model=HealthResponse, tags=["operations"])
 async def health() -> HealthResponse:
     return HealthResponse()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Sakhi AI Service", version="0.1.0")
+    app.get("/health", response_model=HealthResponse, tags=["operations"])(health)
+    app.include_router(chat_router)
+    app.add_exception_handler(ChatHTTPError, chat_error_response)
+    return app
+
+
+app = create_app()
