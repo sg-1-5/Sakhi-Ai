@@ -160,3 +160,52 @@ After approval, implement the public proxy behind the existing browser session, 
 | Malformed request and upstream failures | Authorized invalid body or unsupported confirmation returns scrubbed `422`. Provider deadline or invalid output returns scrubbed `503`. Health still returns `200`. | Validate upstream response and failure mapping. Preserve no-store, suppress token and prompt values in logs, and test the body limit and deadline behavior. |
 
 Joint approval is needed for the token profile, environment-specific trust material and rotation procedure, replay store and recovery behavior, retry and ID semantics, opt-in source, wire-size limit, and HTTP mappings. Confirm the contract with a synthetic request through Person 2's proxy once both branches implement the agreed design.
+
+## Sprint 2C · Isolated signed delegation verifier
+
+### Implementation snapshot before acceptance review
+
+PR #1 was open at `9a3946e`. The Sprint 2C worktree at `/tmp/sakhi-ai-sprint-2c` uses local branch `feature/ai-sprint-2c` based on that revision. The existing `feature/ai-phase-1` checkout stayed clean. The default chat dependency still returns `401` before reading a request body, including for a valid synthetic JWT. The verifier runs through direct calls and a dependency override in fresh in-process test apps.
+
+- The verifier accepts a compact JWT up to 4 KiB. It resolves `kid` only through configured RSA public PEM keys of at least 2,048 bits. PyJWT verifies the RS256 signature. The protected header must contain exactly the expected type, algorithm and key ID. Strict JSON decoding rejects duplicate members. Verified claims must have the exact Sprint 2A structure, with optional `nbf`.
+- The verifier checks exact issuer, single-string audience, actor object, canonical lowercase account UUID, canonical lowercase UUIDv4 token identifier, and integer timestamps. The synthetic signer issues 30-second tokens. Verification caps signed lifetime at 60 seconds and applies five seconds of leeway. The request must have exactly the `chat:run` scope.
+- The verifier reserves `(iss, jti)` through the end of the acceptance window before returning a frozen account, actor and scope context. The in-memory store uses a lock and a default capacity of 1,024 entries. It reclaims expired entries as capacity is needed, retains live reservations, and guards against older clock samples reviving expired tokens. Store or clock failure produces a scrubbed unavailable outcome. Restart loses the reservations. A shared, durable atomic store remains a prerequisite for accepting multi-instance traffic.
+- The chat parser now reads the stream after authorization. Its configurable candidate limit is 32 KiB, replacing the earlier 64 KiB candidate for this test implementation. It rejects malformed, repeated, oversized, and mismatched `Content-Length` values and checks the actual bytes even when no length is declared. The existing contract-shaped `422 invalid_input` response summarizes body failures without request values. A fully escaped Unicode representation can exceed 32 KiB while meeting the 4,000-character schema limit. Ratify the wire limit and error mapping before rollout.
+- The test adapter exercises the proposed 401, 403, 409 and 503 outcomes. A synthetic signed request succeeds only in an isolated app, and a provider substitute verifies that it receives just the message text. The working JWT profile, error and body-size rules remain provisional. [JWT claims](https://www.rfc-editor.org/rfc/rfc7519.html) · [JWT best practices](https://www.rfc-editor.org/rfc/rfc8725.html) · [PyJWT API](https://pyjwt.readthedocs.io/en/stable/api.html) · [Starlette request streaming](https://www.starlette.io/requests/)
+
+### Verification
+
+| Command | Actual outcome |
+| --- | --- |
+| `python3.12 -m venv /tmp/sakhi-ai-sprint-2c-venv` and `python -m pip --disable-pip-version-check install -r ai-service/requirements-dev.txt` from the worktree root | Installed PyJWT 2.15.1, cryptography 51.0.1, and the repository test dependencies after the package download was allowed. |
+| `python -m pytest -q` from `ai-service/` | **113 passed**, including the original 34 AI tests. The focused command below passed **79 tests**. An initial test attempted to encode a null key ID, which PyJWT rejects when signing. Replaced that fixture with signed empty and missing key IDs and reran the suite. |
+| `python -m ruff check .` and `python -m ruff format --check app/chat_api.py app/delegation.py app/replay.py app/request_body.py tests/test_delegation.py tests/test_request_body.py` from `ai-service/` | Passed. |
+| `python -m unittest discover -s contracts -v` and `python -m pip check` from the worktree root | **2 shared contract tests passed** and no dependency conflicts. |
+| `git diff --check` and new-file whitespace check | Passed. |
+
+### Person 2 handoff
+
+Use `python -m pytest -q tests/test_delegation.py tests/test_request_body.py` from `ai-service/` to exercise the isolated receiver without the backend. For the issuer's independent tests, generate an ephemeral RSA pair and a fixed clock. Derive the canonical account UUID from the verified synthetic session. Sign with the private key, issue a fresh UUIDv4 `jti` per HTTP attempt, and configure the receiver fixture with only the matching public PEM and `kid`. A retry keeps the logical `Idempotency-Key` while using a fresh delegation. Keep private key material out of fixtures on disk and out of the AI service.
+
+Before a signed smoke test, agree on exact claims and key rotation, the consent source and ownership checks, the durable replay store and outage behavior, and the final wire-size, HTTP error and retry mappings. Hosted CI and a Person 2 proxy integration were outside this sprint.
+
+### Sprint 2C acceptance review
+
+Use `create_app(delegation_verifier=verifier)` with an ephemeral RSA public key, an injected clock and `InMemoryReplayStore` in an isolated ASGI test. The normal auth dependency now validates the signed request and maps authorization outcomes before body reads or provider resolution. The default module app still returns `401` before reading a body. Scope denial now includes the proposed Bearer challenge. The verifier compares the clock directly with integer `nbf - 5` or `iat - 5` to preserve the activation boundary even when floating-point addition would round up. Expiry remains exclusive at `exp + 5`.
+
+The bounded reader rejects conflicting Content-Length and Transfer-Encoding headers delivered by ASGI. On HTTP/1.x, the route's error response to that combination requests connection closure. The HTTP server or proxy may reject malformed framing before routing. JWTs, storage exceptions and account IDs are absent from the exercised error responses and logs. The recording adapter received only the message text. Replay protection remains atomic and bounded in process, with expired reservations reclaimed on demand. An unavailable or full store returns `503` before any body read. Shared restart-safe storage is still required for signed traffic.
+
+A schema-valid 4,000-code-point message encoded as compact JSON used 48,014 bytes with escaped supplementary characters and 16,014 bytes with UTF-8. The candidate 32 KiB limit returned `422` for the escaped body and `200` for the UTF-8 body. Recommend joint approval of 64 KiB on the controlled internal hop, with the backend validating and serializing compact UTF-8 JSON and the 4,000-character schema preserved. If the services retain 32 KiB, agree on compact UTF-8 serialization without escaping non-ASCII characters as a requirement for that hop. Arbitrary JSON whitespace can exceed either cap. The shared contract and candidate limit were left as proposed. The exercised `401`, `403`, `409`, `422` and `503` use documented statuses and the common error envelope. Treat `413` as a joint contract decision because the operation does not declare it.
+
+| Command | Actual outcome |
+| --- | --- |
+| `python -m pytest -q` in `ai-service/` | Baseline **113 passed**. After fixes, **119 passed**. |
+| `python -m pytest -q tests/test_delegation.py tests/test_request_body.py` in `ai-service/` | **85 passed**. |
+| `python -m unittest discover -s contracts -v` | **2 passed**. |
+| `python -m ruff check .` and `python -m ruff format --check app/chat_api.py app/delegation.py app/main.py app/replay.py app/request_body.py tests/test_delegation.py tests/test_request_body.py` in `ai-service/` | Lint and Sprint 2C formatting passed. The broader `ruff format --check app tests` flagged the pre-existing formatting of `tests/test_health.py`. |
+| `python -m pip check` and `docker compose config --quiet` | Passed. |
+| `docker build -t sakhi-ai-sprint-2c-acceptance ai-service` and `docker run --rm --network none sakhi-ai-sprint-2c-acceptance python -c …` | Built successfully. The in-image Python check passed `pip check` and verified PyJWT 2.15.1 and cryptography 51.0.1. In-process ASGI returned health `200`, default auth `401`, isolated signed mock `200`, replay `409` and ambiguous framing `422`. |
+| `git diff --check` and `git diff --no-index --check /dev/null <new-file>` | Tracked and new Sprint 2C files passed whitespace checks. |
+| `gh pr view 1 --repo sg-1-5/Sakhi-Ai --json number,state,headRefName,headRefOid,baseRefName,updatedAt,url` | PR #1 remained open with head `9a3946e7afc08eeabbe0c6c29784d6f27b89ca42` targeting `develop`. The separate PR checkout was clean. |
+
+The isolated Person 1 slice is ready for a local commit on the existing branch stacked on PR #1. Joint review of the provisional profile and proxy requirements is still required before signed traffic. No Person 2 changes, shared contract edits, commits or remote writes were made during acceptance.
