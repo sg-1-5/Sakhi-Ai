@@ -27,14 +27,19 @@ def alembic_config() -> Config:
 def _require_disposable_database() -> None:
     if not MIGRATION_URL or not RUNTIME_URL or not RUNTIME_ROLE:
         pytest.skip("PostgreSQL test URLs and runtime role are not configured")
-    database_name = make_url(MIGRATION_URL).database or ""
+    migration_url = make_url(MIGRATION_URL)
+    database_name = migration_url.database or ""
     if not database_name.endswith("_test"):
         raise RuntimeError("database tests require a disposable database ending in _test")
     runtime_url = make_url(RUNTIME_URL)
     if runtime_url.database != database_name:
         raise RuntimeError("migration and runtime URLs must reference the same disposable database")
+    if (runtime_url.host, runtime_url.port) != (migration_url.host, migration_url.port):
+        raise RuntimeError("migration and runtime URLs must reference the same database server")
     if runtime_url.username != RUNTIME_ROLE:
         raise RuntimeError("TEST_DATABASE_RUNTIME_ROLE must match the runtime URL user")
+    if runtime_url.username == migration_url.username:
+        raise RuntimeError("runtime and migration URLs must use distinct database roles")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -59,6 +64,20 @@ def session() -> Session:
     _require_disposable_database()
     assert RUNTIME_URL is not None
     engine = create_engine(RUNTIME_URL)
+    session = Session(engine)
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
+def migration_session() -> Session:
+    _require_disposable_database()
+    assert MIGRATION_URL is not None
+    engine = create_engine(MIGRATION_URL)
     session = Session(engine)
     try:
         yield session
@@ -151,9 +170,15 @@ def test_runtime_role_cannot_change_schema(session: Session) -> None:
 
 
 def test_runtime_role_cannot_modify_alembic_version(session: Session) -> None:
-    with pytest.raises(ProgrammingError):
-        session.execute(text("UPDATE alembic_version SET version_num = 'invalid'"))
-    session.rollback()
+    for statement in (
+        "INSERT INTO alembic_version (version_num) VALUES ('invalid')",
+        "UPDATE alembic_version SET version_num = 'invalid'",
+        "DELETE FROM alembic_version",
+        "TRUNCATE alembic_version",
+    ):
+        with pytest.raises(ProgrammingError):
+            session.execute(text(statement))
+        session.rollback()
 
 
 def test_consent_events_are_append_only(session: Session) -> None:
@@ -163,34 +188,63 @@ def test_consent_events_are_append_only(session: Session) -> None:
     session.add(account)
     session.commit()
 
+    for statement in (
+        update(ConsentEvent).where(ConsentEvent.id == consent.id).values(granted=False),
+        delete(ConsentEvent).where(ConsentEvent.id == consent.id),
+        text("TRUNCATE consent_events"),
+    ):
+        with pytest.raises(ProgrammingError):
+            session.execute(statement)
+        session.rollback()
+
+
+def test_runtime_role_cannot_delete_account(session: Session) -> None:
+    account = new_account("runtime-delete@example.test")
+    session.add(account)
+    session.commit()
+
     with pytest.raises(ProgrammingError):
-        session.execute(update(ConsentEvent).where(ConsentEvent.id == consent.id).values(granted=False))
-    session.rollback()
-    with pytest.raises(ProgrammingError):
-        session.execute(delete(ConsentEvent).where(ConsentEvent.id == consent.id))
+        session.execute(delete(Account).where(Account.id == account.id))
     session.rollback()
 
 
-def test_account_deletion_uses_database_cascades(session: Session) -> None:
+@pytest.mark.parametrize("load_relationships", [False, True])
+def test_authorized_account_deletion_uses_database_cascades(
+    migration_session: Session, load_relationships: bool
+) -> None:
     account = new_account("delete-cascade@example.test")
     account.profile = Profile(display_name="Synthetic Delete", timezone="UTC", locale="en")
     account.consent_events.append(
         ConsentEvent(scope="history_retention", granted=True, policy_version="synthetic-v1")
     )
     account.periods.append(Period(start_date=date(2030, 3, 1), timezone="UTC"))
-    session.add(account)
-    session.commit()
+    migration_session.add(account)
+    migration_session.commit()
     account_id = account.id
 
-    session.expunge_all()
-    persisted_account = session.get(Account, account_id)
+    migration_session.expunge_all()
+    persisted_account = migration_session.get(Account, account_id)
     assert persisted_account is not None
-    session.delete(persisted_account)
-    session.commit()
+    if load_relationships:
+        assert persisted_account.profile is not None
+        assert persisted_account.consent_events
+        assert persisted_account.periods
+    migration_session.delete(persisted_account)
+    migration_session.commit()
 
-    assert session.get(Account, account_id) is None
-    assert session.scalar(select(ConsentEvent.id).where(ConsentEvent.account_id == account_id)) is None
-    assert session.scalar(select(Period.id).where(Period.account_id == account_id)) is None
+    assert migration_session.get(Account, account_id) is None
+    assert migration_session.scalar(select(ConsentEvent.id).where(ConsentEvent.account_id == account_id)) is None
+    assert migration_session.scalar(select(Period.id).where(Period.account_id == account_id)) is None
+
+
+def test_upgrade_from_initial_to_least_privilege_revision(session: Session) -> None:
+    _require_disposable_database()
+    command.downgrade(alembic_config(), "20261212_01")
+    command.upgrade(alembic_config(), "20261212_02")
+    with pytest.raises(ProgrammingError):
+        session.execute(text("UPDATE alembic_version SET version_num = 'invalid'"))
+    session.rollback()
+    command.upgrade(alembic_config(), "head")
 
 
 def test_migration_downgrade_and_reapply() -> None:

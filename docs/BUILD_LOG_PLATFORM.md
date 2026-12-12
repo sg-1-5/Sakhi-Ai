@@ -97,6 +97,24 @@ Addressed the requested pull-request review changes without modifying `ai-servic
 - Added `.gitattributes` to enforce LF line endings for shell scripts and enabled `psql` `ON_ERROR_STOP` in local bootstrap.
 - Documented URI-safe local Compose passwords and percent-encoding requirements for deployment database URLs.
 
+## Sprint 1C final acceptance · 2026-12-12
+
+Performed the requested focused acceptance review on disposable synthetic databases. No commit, push, merge, or AI-service modification was made. The review found and fixed one additional security issue: ordinary runtime `DELETE` permission on `accounts` could invoke PostgreSQL `ON DELETE CASCADE` and erase consent history. Revision `20261212_03` revokes that permission. A future account-erasure workflow must use a separately authorized credential or narrowly scoped database operation; it is intentionally not implemented in this sprint.
+
+| Acceptance check | Actual outcome |
+| --- | --- |
+| Runtime `alembic_version` privileges | Passed: `INSERT`, `UPDATE`, `DELETE`, and `TRUNCATE` each denied. |
+| Runtime consent privileges | Passed: `UPDATE`, `DELETE`, and `TRUNCATE` each denied; `SELECT`/`INSERT` remain available. |
+| Runtime account deletion | Passed: direct `DELETE` denied, so ordinary runtime access cannot cascade-delete consent history. |
+| Authorized account deletion | Passed for both unloaded and loaded ORM dependent relationships. `passive_deletes="all"` delegates to database cascades without attempting to null a loaded profile primary key. |
+| Fresh installation | Passed in a separate Windows PowerShell Compose project with a new volume/database. Bootstrap, all three migrations, and revision `20261212_03` completed successfully without changing existing development volumes. |
+| Upgrade/downgrade/reapplication | Passed in the database suite: fresh install, explicit `20261212_01` → `20261212_02` privilege upgrade, downgrade to base, and reapplication to head. |
+| Disposable URL validation | Passed: before `DROP SCHEMA`, tests require matching database name, host, port, runtime URL user, and distinct migration/runtime roles. |
+| PostgreSQL acceptance suite | **13 passed, 0 failed, 0 skipped** in 4.74s. |
+| Development migration | Passed: upgraded to `20261212_03`; direct permission query confirmed runtime cannot delete accounts or consent. |
+
+Special-character password support is **documented but not implemented** in Compose URL construction. Local Compose credentials must remain URI-safe because Compose interpolates raw values into `postgresql+psycopg` URLs. Deployment systems must provide a fully percent-encoded URL or an equivalent secret-injection mechanism. This remains a configuration limitation, not tested escaping behavior.
+
 ### Bugs found and fixed during verification
 
 - Initial disposable-suite run: 5 failed and 2 passed; all five failures were runtime access attempts against tables hidden by the missing schema `USAGE` grant. The final rerun passed 7/7.

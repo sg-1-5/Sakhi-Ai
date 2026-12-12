@@ -40,13 +40,13 @@ class Account(Timestamped, Base):
     is_active: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
 
     profile: Mapped["Profile | None"] = relationship(
-        back_populates="account", uselist=False, passive_deletes=True
+        back_populates="account", uselist=False, passive_deletes="all"
     )
-    sessions: Mapped[list["Session"]] = relationship(back_populates="account", passive_deletes=True)
+    sessions: Mapped[list["Session"]] = relationship(back_populates="account", passive_deletes="all")
     consent_events: Mapped[list["ConsentEvent"]] = relationship(
-        back_populates="account", passive_deletes=True
+        back_populates="account", passive_deletes="all"
     )
-    periods: Mapped[list["Period"]] = relationship(back_populates="account", passive_deletes=True)
+    periods: Mapped[list["Period"]] = relationship(back_populates="account", passive_deletes="all")
 
     __table_args__ = (
         CheckConstraint("email = lower(email)", name="ck_accounts_email_normalized"),
