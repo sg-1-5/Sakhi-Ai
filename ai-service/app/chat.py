@@ -1,9 +1,10 @@
 import asyncio
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.chat_schemas import ChatInput, MockChatReply
+from app.chat_schemas import ChatInput, ChatReply, MockChatReply
 from app.providers import ChatProvider
 
 
@@ -20,7 +21,8 @@ async def generate_chat_reply(
     provider: ChatProvider,
     *,
     timeout_seconds: float = 2.0,
-) -> MockChatReply:
+    status: Literal["mock", "answered"] = "mock",
+) -> ChatReply:
     if message.confirm_proposal_id is not None:
         raise UnsupportedConfirmation
 
@@ -37,12 +39,13 @@ async def generate_chat_reply(
     if timeout.expired() or loop.time() >= expires_at:
         raise ProviderUnavailable
 
+    reply_model = MockChatReply if status == "mock" else ChatReply
     try:
-        return MockChatReply(
+        return reply_model(
             conversation_id=message.conversation_id or uuid4(),
             message_id=uuid4(),
             reply=reply,
-            status="mock",
+            status=status,
             proposal=None,
             citations=(),
         )

@@ -6,9 +6,9 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from app.chat import ProviderUnavailable, UnsupportedConfirmation, generate_chat_reply
-from app.chat_schemas import ChatInput, MockChatReply
+from app.chat_schemas import ChatInput, ChatReply
 from app.delegation import CHAT_SCOPE, DelegationError, TrustedChatContext
-from app.providers import ChatProvider, MockChatProvider
+from app.providers import ChatProvider
 from app.request_body import InvalidChatBody, read_bounded_body
 
 router = APIRouter()
@@ -76,7 +76,7 @@ async def parse_chat_input(
         )
     if "X-Action-Grant" in request.headers:
         raise ChatHTTPError(
-            422, "invalid_input", "Action grants are unsupported in mock chat."
+            422, "invalid_input", "Action grants are unsupported in this chat mode."
         )
     media_type = (
         request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
@@ -94,23 +94,29 @@ async def parse_chat_input(
         ) from None
 
 
-async def get_chat_provider() -> ChatProvider:
-    return MockChatProvider()
+async def get_chat_provider(request: Request) -> ChatProvider:
+    provider = request.app.state.chat_provider
+    if provider is None:
+        raise ChatHTTPError(503, "unavailable", "The chat provider is unavailable.")
+    return provider
 
 
 @router.post(
-    "/internal/v1/chat/messages", response_model=MockChatReply, include_in_schema=False
+    "/internal/v1/chat/messages", response_model=ChatReply, include_in_schema=False
 )
 async def post_chat_message(
     message: Annotated[ChatInput, Depends(parse_chat_input)],
     provider: Annotated[ChatProvider, Depends(get_chat_provider)],
+    request: Request,
     response: Response,
-) -> MockChatReply:
+) -> ChatReply:
     try:
-        reply = await generate_chat_reply(message, provider)
+        reply = await generate_chat_reply(
+            message, provider, status=request.app.state.chat_reply_status
+        )
     except UnsupportedConfirmation:
         raise ChatHTTPError(
-            422, "invalid_input", "Confirmation is unsupported in mock chat."
+            422, "invalid_input", "Confirmation is unsupported in this chat mode."
         ) from None
     except ProviderUnavailable:
         raise ChatHTTPError(
