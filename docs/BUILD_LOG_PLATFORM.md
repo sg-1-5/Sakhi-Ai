@@ -75,6 +75,28 @@ Verified the existing persistence implementation on `feature/platform-phase-1` w
 | `python -m ruff check app tests alembic` | Passed. |
 | `git diff --check` | Passed. |
 
+## Sprint 1D permission hardening · 2026-12-12
+
+Addressed the requested pull-request review changes without modifying `ai-service/`. The security correction is revision `20261212_02`, rather than an edit to the already-applied initial migration. It revokes the runtime role's schema-wide and default table privileges, then grants only the operations required for the current tables. In particular, `alembic_version` receives no runtime access and `consent_events` receives only `SELECT` and `INSERT`.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Local development `backend-migrate` | Passed; upgraded `20261212_01` to `20261212_02`. |
+| Development permission query | Passed: runtime cannot update `alembic_version`, update consent, or delete consent; it can read and insert consent. |
+| Disposable `sakhi_test` PostgreSQL suite | **10 passed, 0 failed, 0 skipped** in 5.28s. Added checks for Alembic-version protection, append-only consent events, and database cascades on account deletion. |
+| CI bootstrap probe | **10 passed, 0 failed, 0 skipped** in 4.31s after creating a new disposable `sakhi_ci_probe_test` database and running the same restricted migration/runtime role bootstrap used by CI. The new database was retained; no existing database or volume was deleted. |
+| Host backend suite | 1 passed, 10 skipped; PostgreSQL tests skip without explicit disposable database URLs. |
+| Ruff, contract tests, Compose configuration, `git diff --check` | Passed. Contract tests: 2 passed. |
+
+### Review fixes
+
+- Added explicit per-table grants in `20261212_02`; removed runtime access to `alembic_version` and schema-wide/default privileges.
+- Made consent events append-only for ordinary runtime access. Direct update/delete is denied; an authorized account deletion relies on tested database `ON DELETE CASCADE` behavior.
+- Set SQLAlchemy account relationships to `passive_deletes=True`, so loaded ORM relationship state does not issue child updates that conflict with database-managed cascades.
+- CI now starts PostgreSQL as a separate admin user and uses `bootstrap_ci_roles.py` to create restricted migration and runtime roles. Both CI test URLs are validated by tests to target the same disposable database.
+- Added `.gitattributes` to enforce LF line endings for shell scripts and enabled `psql` `ON_ERROR_STOP` in local bootstrap.
+- Documented URI-safe local Compose passwords and percent-encoding requirements for deployment database URLs.
+
 ### Bugs found and fixed during verification
 
 - Initial disposable-suite run: 5 failed and 2 passed; all five failures were runtime access attempts against tables hidden by the missing schema `USAGE` grant. The final rerun passed 7/7.

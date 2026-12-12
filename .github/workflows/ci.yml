@@ -46,10 +46,10 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_DB: sakhi_test
-          POSTGRES_USER: sakhi_migrator
-          POSTGRES_PASSWORD: synthetic-ci-only-password
+          POSTGRES_USER: sakhi_admin
+          POSTGRES_PASSWORD: synthetic-ci-admin-password
         options: >-
-          --health-cmd "pg_isready -U sakhi_migrator -d sakhi_test"
+          --health-cmd "pg_isready -U sakhi_admin -d sakhi_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
         ports:
           - 5432:5432
@@ -57,7 +57,7 @@ jobs:
       run:
         working-directory: backend
     env:
-      TEST_DATABASE_MIGRATION_URL: postgresql+psycopg://sakhi_migrator:synthetic-ci-only-password@127.0.0.1:5432/sakhi_test
+      TEST_DATABASE_MIGRATION_URL: postgresql+psycopg://sakhi_migrator:synthetic-ci-migrator-password@127.0.0.1:5432/sakhi_test
       TEST_DATABASE_URL: postgresql+psycopg://sakhi_runtime:synthetic-ci-runtime-password@127.0.0.1:5432/sakhi_test
       TEST_DATABASE_RUNTIME_ROLE: sakhi_runtime
     steps:
@@ -70,15 +70,15 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
-      - name: Create least-privilege runtime role
+      - name: Create restricted migration and runtime roles
         env:
-          CI_DATABASE_ADMIN_URL: postgresql+psycopg://sakhi_migrator:synthetic-ci-only-password@127.0.0.1:5432/sakhi_test
-        run: >-
-          python -c "import os; from sqlalchemy import create_engine, text;
-          engine = create_engine(os.environ['CI_DATABASE_ADMIN_URL'], isolation_level='AUTOCOMMIT');
-          connection = engine.connect();
-          connection.execute(text(\"CREATE ROLE sakhi_runtime LOGIN PASSWORD 'synthetic-ci-runtime-password'\"));
-          connection.close(); engine.dispose()"
+          CI_DATABASE_ADMIN_DSN: postgresql://sakhi_admin:synthetic-ci-admin-password@127.0.0.1:5432/sakhi_test
+          CI_DATABASE_NAME: sakhi_test
+          CI_DATABASE_MIGRATION_ROLE: sakhi_migrator
+          CI_DATABASE_MIGRATION_PASSWORD: synthetic-ci-migrator-password
+          CI_DATABASE_RUNTIME_ROLE: sakhi_runtime
+          CI_DATABASE_RUNTIME_PASSWORD: synthetic-ci-runtime-password
+        run: python ../infrastructure/postgres/bootstrap_ci_roles.py
       - run: python -m pytest -q tests/test_database.py
 
   frontend:

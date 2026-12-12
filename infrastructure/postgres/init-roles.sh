@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+psql --set=ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   --set=runtime_user="$POSTGRES_RUNTIME_USER" \
   --set=runtime_password="$POSTGRES_RUNTIME_PASSWORD" \
   --set=migration_user="$POSTGRES_MIGRATION_USER" \

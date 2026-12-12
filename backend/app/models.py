@@ -39,10 +39,14 @@ class Account(Timestamped, Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
 
-    profile: Mapped["Profile | None"] = relationship(back_populates="account", uselist=False)
-    sessions: Mapped[list["Session"]] = relationship(back_populates="account")
-    consent_events: Mapped[list["ConsentEvent"]] = relationship(back_populates="account")
-    periods: Mapped[list["Period"]] = relationship(back_populates="account")
+    profile: Mapped["Profile | None"] = relationship(
+        back_populates="account", uselist=False, passive_deletes=True
+    )
+    sessions: Mapped[list["Session"]] = relationship(back_populates="account", passive_deletes=True)
+    consent_events: Mapped[list["ConsentEvent"]] = relationship(
+        back_populates="account", passive_deletes=True
+    )
+    periods: Mapped[list["Period"]] = relationship(back_populates="account", passive_deletes=True)
 
     __table_args__ = (
         CheckConstraint("email = lower(email)", name="ck_accounts_email_normalized"),
