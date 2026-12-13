@@ -8,9 +8,11 @@ from pydantic import BaseModel
 
 from app.config import SettingsConfigurationError
 from app.routes_auth import router as auth_router
+from app.routes_consents import router as consents_router
 
 app = FastAPI(title="Sakhi AI Application Backend", version="0.1.0")
 app.include_router(auth_router)
+app.include_router(consents_router)
 
 
 @app.exception_handler(SettingsConfigurationError)

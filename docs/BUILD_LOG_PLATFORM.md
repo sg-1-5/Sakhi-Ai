@@ -240,3 +240,37 @@ Addressed the authentication acceptance review findings without modifying `ai-se
 | Ruff, production-mode Compose config, `git diff --check` | Passed. |
 
 GitHub CLI and browser automation access were unavailable on this workstation, so the open PR base could not be changed programmatically. Retarget it from `main` to `develop` in GitHub before re-requesting review. Hosted CI must be rerun after these changes are committed and pushed.
+
+## Sprint 2B consent management · 2026-12-13
+
+Implemented authenticated, append-only consent management on `feature/platform-consent` without modifying `ai-service/`, shared OpenAPI, frontend code, or database permissions. The existing contract defines effective-state `GET /api/v1/consents` and idempotent state-changing `PUT /api/v1/consents`; it defines no separate history endpoint. Historical `consent_events` remain preserved in PostgreSQL for authorized internal/audit use.
+
+- Every consent change derives the account only from the verified session, enforces Origin plus session-bound CSRF, and appends a new event with a server timestamp. Reads and responses use `Cache-Control: no-store`.
+- Effective state chooses the highest per-account/per-scope revision, with UUID as deterministic tie-breaker. Missing or withdrawn scope denies use. `has_affirmative_consent()` is reusable for future backend health processing, AI delegation, and memory work.
+- Per-account/scope PostgreSQL transaction advisory locks serialize concurrent changes. The handler calculates the next revision only after acquiring that lock and stores the idempotency result in the same transaction.
+- Idempotent replays return the original response; a changed request fingerprint returns `409`. The keyed fingerprint includes only canonical consent data and contains no session credential or sensitive health content.
+- AI-specific consent purposes are not added here. Any purpose beyond the approved `semantic_memory`, `reminders`, and `history_retention` scopes—including AI-processing/delegation—requires joint platform/AI contract and privacy review.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Full restricted-role PostgreSQL backend suite | **31 passed, 0 failed, 0 skipped** in **12.32 s**. Includes consent default denial, grant/withdraw/re-grant, deterministic revisions, replay, account isolation, CSRF/Origin denial, concurrency serialization, append-only history, and prior authentication/permission regressions. |
+| Shared contract tests | **2 passed** in **0.029 s**. |
+| `python -m ruff check app tests alembic` | Passed. |
+| `docker compose config --quiet` and `git diff --check` | Passed. |
+
+Remaining limitations: the in-process rate limiter is not distributed across replicas; public deployment needs a shared edge/application limiter and review-approved retention/purge orchestration. Consent history is deliberately not exposed as a new public endpoint because the shared contract does not define one.
+
+## Sprint 2B consent acceptance review · 2026-12-13
+
+Focused review found no confirmed consent integrity or authorization defect. Added regressions for an old idempotent grant replay after later state changes and for reuse of the same idempotency key with a different consent scope. The former returns only its durable historical response and does not append or change effective state; the latter returns `409`.
+
+| Acceptance check | Actual outcome |
+| --- | --- |
+| Effective state / default denial | Passed: absence is denied by `has_affirmative_consent`; effective rows are ordered by revision and UUID tie-breaker. |
+| Concurrent updates and advisory locks | Passed: separate request sessions produced revisions 1 and 2 under PostgreSQL transaction advisory locking. The PostgreSQL `pg_advisory_xact_lock` scope is database-wide across connections/processes and releases on transaction completion. |
+| Atomic idempotency and replay | Passed: consent event plus replay record share one transaction; same key/different scope conflicts, and old replay creates no new event. |
+| Authentication boundaries | Passed: session-derived identity, CSRF, Origin, expiry/revocation, and cross-account isolation regressions remain covered. |
+| Consent-history permissions | Passed through existing restricted-runtime tests: UPDATE, DELETE, and TRUNCATE are denied; ordinary runtime account DELETE is denied, preventing indirect cascade deletion. |
+| Final verification | **31 passed, 0 failed, 0 skipped** in **13.42 s**; shared contract tests **2 passed** in **0.025 s**; Ruff and `git diff --check` passed. |
+
+`feature/platform-auth` remains unchanged by this consent branch. PR #6 was not modified. The branch is ready for a local commit after normal reviewer approval; hosted CI still requires a push and rerun.
