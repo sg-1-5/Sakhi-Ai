@@ -1,9 +1,50 @@
+import uuid
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.config import SettingsConfigurationError
+from app.routes_auth import router as auth_router
+
 app = FastAPI(title="Sakhi AI Application Backend", version="0.1.0")
+app.include_router(auth_router)
+
+
+@app.exception_handler(SettingsConfigurationError)
+async def invalid_server_configuration(_: Request, __: SettingsConfigurationError) -> JSONResponse:
+    """Do not reveal database URLs or auth secrets when server configuration is invalid."""
+    return JSONResponse(
+        status_code=503,
+        content={"error": {"code": "service_unavailable", "message": "Service temporarily unavailable."}, "request_id": str(uuid.uuid4())},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, __: RequestValidationError) -> JSONResponse:
+    """Do not reflect credentials or other supplied sensitive input in validation responses."""
+    return JSONResponse(
+        status_code=422,
+        content={"error": {"code": "invalid_request", "message": "Invalid request."}, "request_id": str(uuid.uuid4())},
+    )
+
+
+@app.exception_handler(HTTPException)
+async def application_error(_: Request, exception: HTTPException) -> JSONResponse:
+    """Return the documented error envelope without reflecting supplied input."""
+    code = exception.detail if isinstance(exception.detail, str) and exception.detail.isidentifier() else "request_failed"
+    message = {
+        401: "Authentication failed.",
+        403: "Request denied.",
+        409: "Request conflicts with an existing operation.",
+    }.get(exception.status_code, "Request failed.")
+    return JSONResponse(
+        status_code=exception.status_code,
+        content={"error": {"code": code, "message": message}, "request_id": str(uuid.uuid4())},
+        headers=exception.headers,
+    )
 
 
 class HealthResponse(BaseModel):

@@ -1,17 +1,23 @@
+import asyncio
 import os
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, delete, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, ProgrammingError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
-from app.models import Account, ConsentEvent, Period, Profile
+from app.config import Settings, get_settings
+from app.database import get_db
+from app.main import app
+from app.models import Account, ConsentEvent, IdempotencyRecord, Period, Profile
+from app.models import Session as DbSession
 
 MIGRATION_URL = os.environ.get("TEST_DATABASE_MIGRATION_URL")
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
@@ -254,3 +260,236 @@ def test_migration_downgrade_and_reapply() -> None:
     assert "accounts" not in inspect(create_engine(MIGRATION_URL)).get_table_names()
     command.upgrade(alembic_config(), "head")
     assert "accounts" in inspect(create_engine(MIGRATION_URL)).get_table_names()
+
+
+def test_auth_registration_idempotency_and_conflicts(session: Session) -> None:
+    """The runtime role persists one account and one password-free replay record."""
+    unique = uuid.uuid4().hex
+    email = f"registration-{unique}@example.test"
+    key = f"registration-key-{unique}"
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        auth_allowed_origins="http://127.0.0.1:3000",
+    )
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                headers = {"Origin": "http://127.0.0.1:3000", "Idempotency-Key": key}
+                first = await client.post(
+                    "/api/v1/auth/register", headers=headers, json={"email": email, "password": "synthetic-password-2030"}
+                )
+                replay = await client.post(
+                    "/api/v1/auth/register", headers=headers, json={"email": email, "password": "synthetic-password-2030"}
+                )
+                conflict = await client.post(
+                    "/api/v1/auth/register", headers=headers, json={"email": email, "password": "different-synthetic-password-2030"}
+                )
+                reused_key = await client.post(
+                    "/api/v1/auth/register",
+                    headers=headers,
+                    json={"email": f"other-{unique}@example.test", "password": "synthetic-password-2030"},
+                )
+                return first, replay, conflict, reused_key
+        finally:
+            app.dependency_overrides.clear()
+
+    first, replay, conflict, reused_key = asyncio.run(exercise())
+    assert first.status_code == replay.status_code == 201
+    assert first.json() == replay.json()
+    assert first.headers["cache-control"] == "no-store"
+    assert conflict.status_code == 409
+    assert reused_key.status_code == 409
+    assert session.scalar(select(Account.id).where(Account.email == f"other-{unique}@example.test")) is None
+    record = session.scalar(select(IdempotencyRecord).where(IdempotencyRecord.idempotency_key == key))
+    assert record is not None
+    assert "synthetic-password-2030" not in str(record.response_body)
+    assert "synthetic-password-2030" not in record.request_fingerprint
+
+
+def test_concurrent_registration_creates_one_account(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"concurrent-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                async def register(key: str):
+                    return await client.post(
+                        "/api/v1/auth/register",
+                        headers={"Origin": "http://127.0.0.1:3000", "Idempotency-Key": key},
+                        json={"email": email, "password": "synthetic-password-2030"},
+                    )
+
+                return list(await asyncio.gather(register(f"concurrent-key-a-{unique}"), register(f"concurrent-key-b-{unique}")))
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert session.scalars(select(Account).where(Account.email == email)).all()
+
+
+def test_concurrent_registration_same_key_replays_one_account(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"same-key-{unique}@example.test"
+    key = f"same-key-registration-{unique}"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                async def register():
+                    return await client.post(
+                        "/api/v1/auth/register",
+                        headers={"Origin": "http://127.0.0.1:3000", "Idempotency-Key": key},
+                        json={"email": email, "password": "synthetic-password-2030"},
+                    )
+
+                return list(await asyncio.gather(register(), register()))
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert [response.status_code for response in responses] == [201, 201]
+    assert responses[0].json() == responses[1].json()
+    assert len(session.scalars(select(Account).where(Account.email == email)).all()) == 1
+
+
+def test_login_session_csrf_expiry_and_logout(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"session-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object, object, object, object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                register = await client.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": "http://127.0.0.1:3000", "Idempotency-Key": f"session-register-{unique}"},
+                    json={"email": email, "password": "synthetic-password-2030"},
+                )
+                invalid = await client.post(
+                    "/api/v1/auth/login",
+                    headers={"Origin": "http://127.0.0.1:3000"},
+                    json={"email": email, "password": "incorrect-synthetic-password"},
+                )
+                login = await client.post(
+                    "/api/v1/auth/login",
+                    headers={"Origin": "http://127.0.0.1:3000"},
+                    json={"email": email, "password": "synthetic-password-2030"},
+                )
+                current = await client.get("/api/v1/auth/session")
+                denied = await client.delete("/api/v1/auth/session", headers={"Origin": "http://127.0.0.1:3000"})
+                logout = await client.delete(
+                    "/api/v1/auth/session",
+                    headers={"Origin": "http://127.0.0.1:3000", "X-CSRF-Token": login.json()["csrf_token"]},
+                )
+                revoked = await client.get("/api/v1/auth/session")
+                repeated = await client.delete("/api/v1/auth/session", headers={"Origin": "http://127.0.0.1:3000"})
+                return register, invalid, login, current, denied, logout, revoked, repeated
+        finally:
+            app.dependency_overrides.clear()
+
+    register, invalid, login, current, denied, logout, revoked, repeated = asyncio.run(exercise())
+    assert register.status_code == 201
+    assert invalid.status_code == 401 and invalid.json()["error"]["code"] == "authentication_failed"
+    assert login.status_code == current.status_code == 200
+    assert "httponly" in login.headers["set-cookie"].lower()
+    assert "samesite=lax" in login.headers["set-cookie"].lower()
+    assert login.headers["cache-control"] == current.headers["cache-control"] == "no-store"
+    assert denied.status_code == 403
+    assert logout.status_code == 204
+    assert revoked.status_code == 401
+    assert repeated.status_code == 204
+    stored = session.scalar(select(DbSession).where(DbSession.account_id == uuid.UUID(login.json()["user"]["id"])))
+    assert stored is not None and stored.revoked_at is not None
+
+
+def test_expired_and_cross_session_csrf_tokens_do_not_authorize(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"isolation-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            headers = {"Origin": "http://127.0.0.1:3000", "Idempotency-Key": f"isolation-register-{unique}"}
+            body = {"email": email, "password": "synthetic-password-2030"}
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as first, AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as second:
+                await first.post("/api/v1/auth/register", headers=headers, json=body)
+                login_headers = {"Origin": "http://127.0.0.1:3000"}
+                first_login = await first.post("/api/v1/auth/login", headers=login_headers, json=body)
+                second_login = await second.post("/api/v1/auth/login", headers=login_headers, json=body)
+                cross_session = await second.delete(
+                    "/api/v1/auth/session",
+                    headers={"Origin": "http://127.0.0.1:3000", "X-CSRF-Token": first_login.json()["csrf_token"]},
+                )
+                session.execute(
+                    update(DbSession)
+                    .where(DbSession.account_id == uuid.UUID(second_login.json()["user"]["id"]))
+                    .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+                )
+                session.commit()
+                expired = await second.get("/api/v1/auth/session")
+                return first_login, cross_session, expired
+        finally:
+            app.dependency_overrides.clear()
+
+    first_login, cross_session, expired = asyncio.run(exercise())
+    assert first_login.status_code == 200
+    assert cross_session.status_code == 403
+    assert expired.status_code == 401

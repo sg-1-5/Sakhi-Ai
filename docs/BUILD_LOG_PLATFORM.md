@@ -75,6 +75,30 @@ Verified the existing persistence implementation on `feature/platform-phase-1` w
 | `python -m ruff check app tests alembic` | Passed. |
 | `git diff --check` | Passed. |
 
+## Sprint 2A authentication acceptance · 2026-12-12
+
+Completed backend-only authentication on `feature/platform-auth`. No AI-service, shared OpenAPI contract, frontend, commit, push, or merge action was performed. All exercised records use synthetic accounts only; no secret, password, cookie token, or CSRF value was printed.
+
+- Registration creates `accounts`, the required default `profiles` row, and a durable `idempotency_records` result in one transaction. The record contains response metadata plus an HMAC-SHA-256 request comparison value only; it never stores a password or raw registration body. An identical key/request replays `201`; changed credentials with that key and a pre-existing email under another key return `409`. The normalized-email uniqueness constraint is the concurrency backstop.
+- Argon2id password hash/verify calls use AnyIO worker threads. Unknown-email login verifies a fixed dummy hash to narrow timing differences. Browser sessions are random opaque tokens; database storage contains SHA-256 token and CSRF hashes only.
+- CSRF is an HMAC-SHA-256 derivation for one session token with a separate `sakhi-auth-csrf-v1` domain label. Active logout requires both allowed Origin and matching CSRF. Missing, expired, or revoked cookies retain Origin-checked idempotent `204` behavior. Auth responses use `Cache-Control: no-store`.
+- Session cookies are host-only (`Path=/`, no Domain), `HttpOnly`, and `SameSite=Lax`; `Secure` is enabled for `ENVIRONMENT=production`, while loopback development remains non-Secure.
+- Fresh-volume bootstrap transfers `public` schema ownership to the migration role after granting its limited database/schema privileges. The runtime role does not gain schema ownership.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Argon2id benchmark (3 hashes, 3 verifications) | Memory cost **65,536 KiB (64 MiB)**, time cost **3**, parallelism **4**; mean hash **147.4 ms**, mean verification **174.8 ms** on this Windows workstation. Parameters were not weakened. |
+| Disposable `sakhi_auth_sprint2_test` migration rehearsal | Fresh install, head upgrade, downgrade, and reapplication passed under the restricted migration role. Existing development databases and volumes were not deleted. |
+| Complete backend suite in Compose test container | **22 passed, 0 failed, 0 skipped** in **9.95 s**. Covers migrations/permissions, registration replay/conflict/concurrency, rollback, login, token hashing, expiry/revocation, session isolation, CSRF/origin/logout, cookies, and sensitive-response handling. |
+| Focused cross-session CSRF / expiry check | **1 passed** in **5.01 s**. |
+| Host primitive and health tests | **5 passed** in **3.45 s**, including production cookie attributes. |
+| `python -m ruff check app tests` | Passed. |
+| `python -m unittest discover -s contracts -v` | **2 passed**. |
+| `docker compose config --quiet` and `git diff --check` | Passed. |
+| Local Compose HTTP cookie-jar flow | Passed: registration `201`, login set session/CSRF, current session `200`, CSRF logout `204`, revoked session `401`. |
+
+Before public deployment, add authentication rate limiting, abuse controls, credential/token-safe observability, and a lockout/recovery policy. At 64 MiB per Argon2 operation, worker concurrency must be bounded to avoid memory exhaustion under login/registration abuse. Special-character password handling remains a documented Compose URL-encoding limitation, not an implemented raw-interpolation escape feature. Health-data and AI-processing consent are not granted by registration.
+
 ## Sprint 1D permission hardening · 2026-12-12
 
 Addressed the requested pull-request review changes without modifying `ai-service/`. The security correction is revision `20261212_02`, rather than an edit to the already-applied initial migration. It revokes the runtime role's schema-wide and default table privileges, then grants only the operations required for the current tables. In particular, `alembic_version` receives no runtime access and `consent_events` receives only `SELECT` and `INSERT`.
@@ -115,6 +139,20 @@ Performed the requested focused acceptance review on disposable synthetic databa
 
 Special-character password support is **documented but not implemented** in Compose URL construction. Local Compose credentials must remain URI-safe because Compose interpolates raw values into `postgresql+psycopg` URLs. Deployment systems must provide a fully percent-encoded URL or an equivalent secret-injection mechanism. This remains a configuration limitation, not tested escaping behavior.
 
+## Sprint 2A authentication foundation · 2026-12-12
+
+Started backend-only authentication and session management on `feature/platform-auth`. Added Argon2id password hashing through `argon2-cffi`, opaque browser session and CSRF credential hashing, origin checks, session expiry/revocation lookup, and contract routes for registration, login, current session, and logout. Password hashing and verification run in AnyIO worker threads, so Argon2 work does not block the asynchronous event loop. Registration creates a minimal non-consent profile transactionally; because the existing credentials contract has no profile fields, it uses `Member`/`UTC`/`en` pending later user profile completion.
+
+`AUTH_SECRET_KEY` is now required configuration and must be at least 32 characters. It is intentionally blank in `.env.example`; no private `.env` was edited. Database-backed endpoint tests require that local setting plus the disposable PostgreSQL environment before they can be executed.
+
+| Command | Actual outcome |
+| --- | --- |
+| `python -m ruff check app tests` | Passed. |
+| `python -m pytest -q tests -p no:cacheprovider` | 3 passed, 13 PostgreSQL tests skipped without disposable database URLs. |
+| `git diff --check` | Passed. |
+
+Known gaps before Sprint 2A can be accepted: registration/login/session endpoint tests against restricted PostgreSQL, explicit idempotency persistence for registration, rate limiting, and local end-to-end cookie verification remain to be run after `AUTH_SECRET_KEY` is configured in the private local environment.
+
 ### Bugs found and fixed during verification
 
 - Initial disposable-suite run: 5 failed and 2 passed; all five failures were runtime access attempts against tables hidden by the missing schema `USAGE` grant. The final rerun passed 7/7.
@@ -145,3 +183,60 @@ Investigated pull request #2 failures using the supplied GitHub Actions logs bec
 | `docker compose up --build --wait --wait-timeout 120` | Passed: PostgreSQL, backend, AI service, and frontend all became healthy. |
 | Local HTTP checks | Backend and AI health replies passed; frontend content check passed with `curl.exe`. Windows PowerShell `Invoke-WebRequest` raised a local null-reference error and was not used for the final assertion. |
 | `git diff --check` | Passed. |
+
+## Sprint 2A authentication acceptance review · 2026-12-12
+
+Focused acceptance review found and fixed three security defects without changing `ai-service/`, shared OpenAPI, frontend code, or existing persistence revisions. No commit, push, merge, private secret, or real user/health record was involved.
+
+- Added a process-local AnyIO capacity limiter around every Argon2 hash and verification. `AUTH_PASSWORD_MAX_CONCURRENCY` defaults to **4**, so one backend process permits at most four concurrent 64 MiB password operations. `abandon_on_cancel=False` retains the capacity slot until a worker actually finishes, and a cancellation regression test confirms a cancelled waiter cannot leak or bypass capacity.
+- Registration keys are now globally unique only for the public `auth.register` operation, through revision `20261212_04`'s partial unique index. This prevents one public idempotency key from creating accounts for multiple emails while retaining the pre-existing account-scoped key behavior for future authenticated writes. Replay comparison is HMAC-SHA-256 keyed by `AUTH_SECRET_KEY`, domain-separated, and stores neither a password, raw body, session token, nor reusable credential.
+- Replaced reflective FastAPI validation output with the contract-shaped generic `422 invalid_request` response, preventing invalid passwords from appearing in validation bodies. Logout cookie clearing now repeats the session cookie security attributes.
+- Standardized application `HTTPException` replies on the shared `Error` envelope (`error.code`, generic message, generated request ID), fixing the remaining authentication error-body contract mismatch without exposing request values.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete backend test suite with restricted migration/runtime PostgreSQL roles | **25 passed, 0 failed, 0 skipped** in **11.63 s**. Includes prior migrations, consent append-only and account-delete permissions, concurrent registration with same/different keys, CSRF isolation, expiry/revocation, validation redaction, error envelope, and password-limit cancellation coverage. |
+| Host primitive/health regression suite | **7 passed, 0 failed** in **3.30 s**. |
+| Existing development database migration | `docker compose --profile migrations run --rm backend-migrate` passed at head; revision `20261212_04` was applied non-destructively. Previously initialized volumes do not rerun the init script, but only require this normal Alembic upgrade. |
+| Fresh disposable schema/database rehearsal | Passed through upgrade, downgrade, and reapplication under the restricted migration role. Fresh Compose volumes run the amended bootstrap, which transfers `public` ownership to that migration role; runtime remains `USAGE` only. |
+| Contract tests | **2 passed**. |
+| Ruff, Compose configuration, `git diff --check` | Passed. |
+
+Remaining release work is operational rather than a Sprint 2A code defect: edge/WAF and per-account/IP registration/login rate limits, bounded process/replica concurrency sizing, credential-safe audit/metrics, lockout/recovery policy, HTTPS/production Origin configuration, secret rotation, and cross-owner review of shared authentication/security integration. Argon2 parameters remain 64 MiB, time cost 3, parallelism 4; they were not reduced.
+
+## Post-merge regression verification · 2026-12-13
+
+Verified clean merge commit `2d3b22e` on `feature/platform-auth` against `origin/develop`. The merge-base diff contains only intended platform authentication, Alembic, PostgreSQL bootstrap/configuration, tests, `.env.example`, and platform build-log changes; no `ai-service/`, frontend, or shared contract source file changed.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Backend Ruff and host authentication/health tests | Ruff passed; **7 passed** in 2.74 s. |
+| Merged AI-service compatibility | AI-service Ruff passed; **34 passed** in 1.78 s. The only warning was pytest cache directory access on Windows. |
+| Shared contract tests | **2 passed** in 0.019 s. |
+| `git diff --check` including `origin/develop...HEAD` | Passed. |
+| Compose configuration | Passed with `docker compose config --quiet`. |
+| PostgreSQL suite with restricted migration/runtime roles | **25 passed, 0 failed, 0 skipped** in **9.06 s** against the existing disposable synthetic database. |
+| Integrated Compose startup | `docker compose up --build --wait --wait-timeout 120` passed: PostgreSQL, backend, merged AI service, and frontend all became healthy. Backend and AI health endpoints returned their expected service identities. |
+
+## CI integration configuration fix · 2026-12-13
+
+The hosted integration job failed before startup because Compose correctly required `AUTH_SECRET_KEY`, while the workflow supplied no CI environment value. Added a synthetic CI-only key at workflow scope; production and local development still obtain their secret from private configuration. Local validation with that same synthetic value passed: `docker compose config --quiet` and `git diff --check` both succeeded. Hosted CI has not yet rerun.
+
+## Sprint 2A request-changes remediation · 2026-12-13
+
+Addressed the authentication acceptance review findings without modifying `ai-service/`, shared OpenAPI, frontend features, or existing persistence migrations.
+
+- Registration and login are synchronous FastAPI handlers, so their SQLAlchemy operations execute in FastAPI worker threads rather than the asynchronous event loop. They explicitly roll back the read transaction before handing off Argon2 work, releasing checked-out connections while password work runs.
+- Password permits now use an explicit per-operation borrower. The permit is released only in `finally` after `abandon_on_cancel=False` waits for active Argon2 work to finish; cancellation cannot release capacity while memory-hard work remains active.
+- Invalid `Settings` construction is wrapped as a safe `SettingsConfigurationError`, which is rendered as generic `503 service_unavailable` instead of returning Pydantic configuration details that can contain database URLs or secrets.
+- Added bounded in-process per-client/per-operation rate limits for public registration and login, with `429 rate_limited` and `Retry-After`. Defaults are 10 attempts per 60 seconds and remain deployment-configurable. Distributed rate limiting at the edge remains required for multi-instance production deployment.
+- Production mode now requires explicit HTTPS `AUTH_ALLOWED_ORIGINS`; Compose passes `ENVIRONMENT`, origins, and rate-limit settings through to the backend. Production cookies remain `Secure`, `HttpOnly`, and `SameSite=Lax`.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Full restricted-role PostgreSQL backend suite | **28 passed, 0 failed, 0 skipped** in **10.05 s**. |
+| Focused authentication primitive/health tests | **10 passed** in **3.16 s**. Covers safe configuration errors, rate-limit headers, cancellation ownership, and production HTTPS-origin/cookie rules. |
+| Shared contract tests | **2 passed**. |
+| Ruff, production-mode Compose config, `git diff --check` | Passed. |
+
+GitHub CLI and browser automation access were unavailable on this workstation, so the open PR base could not be changed programmatically. Retarget it from `main` to `develop` in GitHub before re-requesting review. Hosted CI must be rerun after these changes are committed and pushed.

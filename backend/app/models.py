@@ -168,5 +168,12 @@ class IdempotencyRecord(Base):
 
     __table_args__ = (
         UniqueConstraint("account_id", "operation", "idempotency_key", name="uq_idempotency_scope_key"),
+        Index(
+            "uq_idempotency_registration_key",
+            "operation",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("operation = 'auth.register'"),
+        ),
         Index("ix_idempotency_records_account_created", "account_id", "created_at"),
     )
