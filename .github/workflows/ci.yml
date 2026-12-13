@@ -13,6 +13,8 @@ env:
   POSTGRES_RUNTIME_PASSWORD: synthetic-ci-runtime-password
   POSTGRES_MIGRATION_USER: sakhi_migrator
   POSTGRES_MIGRATION_PASSWORD: synthetic-ci-migrator-password
+  # Synthetic CI-only value; production and local development supply a private secret.
+  AUTH_SECRET_KEY: synthetic-ci-auth-secret-key-at-least-32-characters
 
 permissions:
   contents: read

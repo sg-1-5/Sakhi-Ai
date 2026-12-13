@@ -217,3 +217,7 @@ Verified clean merge commit `2d3b22e` on `feature/platform-auth` against `origin
 | Compose configuration | Passed with `docker compose config --quiet`. |
 | PostgreSQL suite with restricted migration/runtime roles | **25 passed, 0 failed, 0 skipped** in **9.06 s** against the existing disposable synthetic database. |
 | Integrated Compose startup | `docker compose up --build --wait --wait-timeout 120` passed: PostgreSQL, backend, merged AI service, and frontend all became healthy. Backend and AI health endpoints returned their expected service identities. |
+
+## CI integration configuration fix · 2026-12-13
+
+The hosted integration job failed before startup because Compose correctly required `AUTH_SECRET_KEY`, while the workflow supplied no CI environment value. Added a synthetic CI-only key at workflow scope; production and local development still obtain their secret from private configuration. Local validation with that same synthetic value passed: `docker compose config --quiet` and `git diff --check` both succeeded. Hosted CI has not yet rerun.
