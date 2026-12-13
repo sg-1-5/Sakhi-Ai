@@ -90,7 +90,16 @@ def set_consent(
         raise
     except IntegrityError:
         db.rollback()
-        replay = replay_consent_change(db, context.account.id, idempotency_key, fingerprint)
+        try:
+            replay = replay_consent_change(
+                db, context.account.id, idempotency_key, fingerprint
+            )
+        except ValueError as error:
+            if str(error) == "idempotency_conflict":
+                raise HTTPException(
+                    status_code=409, detail="idempotency_conflict"
+                ) from None
+            raise
         if replay is not None:
             no_store(response)
             return ConsentResponse.model_validate(replay)

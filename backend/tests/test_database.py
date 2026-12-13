@@ -685,3 +685,71 @@ def test_concurrent_consent_updates_are_serialized_per_scope(session: Session) -
         .where(ConsentEvent.account_id == account.id, ConsentEvent.scope == "history_retention")
         .order_by(ConsentEvent.revision.desc())
     ) == 2
+
+
+def test_concurrent_cross_scope_idempotency_conflict_is_sanitized(
+    session: Session,
+) -> None:
+    unique = uuid.uuid4().hex
+    email = f"consent-key-race-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                origin = "http://127.0.0.1:3000"
+                body = {"email": email, "password": "synthetic-password-2030"}
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        "Origin": origin,
+                        "Idempotency-Key": f"consent-key-race-register-{unique}",
+                    },
+                    json=body,
+                )
+                login = await client.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=body
+                )
+                headers = {
+                    "Origin": origin,
+                    "X-CSRF-Token": login.json()["csrf_token"],
+                    "Idempotency-Key": f"consent-key-race-{unique}",
+                }
+
+                async def change(scope: str):
+                    return await client.put(
+                        "/api/v1/consents",
+                        headers=headers,
+                        json={"scope": scope, "granted": True, "policy_version": "v1"},
+                    )
+
+                return list(
+                    await asyncio.gather(
+                        change("reminders"), change("semantic_memory")
+                    )
+                )
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    conflict = next(response for response in responses if response.status_code == 409)
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
+    account = session.scalar(select(Account).where(Account.email == email))
+    assert account is not None
+    events = session.scalars(
+        select(ConsentEvent).where(ConsentEvent.account_id == account.id)
+    ).all()
+    assert len(events) == 1

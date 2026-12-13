@@ -274,3 +274,19 @@ Focused review found no confirmed consent integrity or authorization defect. Add
 | Final verification | **31 passed, 0 failed, 0 skipped** in **13.42 s**; shared contract tests **2 passed** in **0.025 s**; Ruff and `git diff --check` passed. |
 
 `feature/platform-auth` remains unchanged by this consent branch. PR #6 was not modified. The branch is ready for a local commit after normal reviewer approval; hosted CI still requires a push and rerun.
+
+## Consent integration verification — 2026-12-13
+
+Verified merged `feature/platform-consent` commit `806949a` against `origin/develop` `869f624` using a newly created disposable PostgreSQL 16 container with restricted synthetic migration and runtime roles. No existing development database, volume, shared contract, or AI-owned source file was changed. The branch diff contains only the consent service/routes, backend test coverage, backend route registration, and this platform build log.
+
+Two integration defects were found and corrected. Concurrent consent requests for different scopes use different advisory locks. If they reused the same idempotency key, one transaction could win the shared `(account_id, operation, key)` uniqueness race and the loser could raise an uncaught replay-fingerprint `ValueError` after rollback. `routes_consents.py` now maps that race to the contract-compatible `409 idempotency_conflict`; the focused regression verifies one `200`, one `409`, and only one appended event. The complete backend run also exposed a `Retry-After: 61` result for a 60-second authentication rate-limit window. `auth.py` now uses a ceiling of the remaining window rather than floor-plus-one, preserving enforcement and returning the correct bounded retry interval.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete restricted-role PostgreSQL backend suite | **32 passed, 0 failed, 0 skipped** in **13.01 s**. Covers default denial; grant, withdrawal and re-grant; concurrent revision serialization; same-key cross-scope race handling; idempotent historical replay; atomic rollback; isolation; CSRF, Origin, expiry and revocation; append-only permission boundaries; and authentication rate-limit behavior. |
+| Shared contract tests | **2 passed** in **0.026 s**. |
+| Existing merged AI-service regression suite | **34 passed** in **2.01 s**. |
+| Backend and AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Compose configuration and isolated full-stack smoke | Passed. A uniquely named Compose project on alternate loopback ports built all images; PostgreSQL, backend, AI service, and frontend were healthy; both health endpoints and the frontend title check passed. Test containers and network were removed without touching development resources. |
+
+Remaining deployment limitations are unchanged: the authentication rate limiter is process-local, and consent enforcement for future AI delegation requires joint platform/AI approval of an approved purpose, signing boundary, durable replay store, and processing/retention policy. No public consent-history endpoint was added because the shared contract does not define one.
