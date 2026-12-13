@@ -3,6 +3,9 @@
 import hashlib
 import hmac
 import secrets
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -25,6 +28,8 @@ DUMMY_PASSWORD_HASH = PASSWORD_HASHER.hash("sakhi-auth-timing-placeholder")
 SESSION_COOKIE = "sakhi_session"
 CSRF_HEADER = "X-CSRF-Token"
 _password_limiters: dict[int, anyio.CapacityLimiter] = {}
+_auth_rate_limit_lock = threading.Lock()
+_auth_rate_limit_events: dict[tuple[str, str], deque[float]] = {}
 
 
 @dataclass(frozen=True)
@@ -67,11 +72,20 @@ def password_work_limiter(settings: Settings) -> anyio.CapacityLimiter:
     return limiter
 
 
+async def run_password_work(function, *args, settings: Settings):
+    """Keep a permit owned by the active password operation until its worker completes."""
+    limiter = password_work_limiter(settings)
+    borrower = object()
+    await limiter.acquire_on_behalf_of(borrower)
+    try:
+        # Do not abandon the worker on cancellation: it may still consume Argon2 memory.
+        return await anyio.to_thread.run_sync(function, *args, abandon_on_cancel=False)
+    finally:
+        limiter.release_on_behalf_of(borrower)
+
+
 async def hash_password(password: str, settings: Settings) -> str:
-    # `abandon_on_cancel=False` keeps the limiter borrowed until the worker finishes,
-    # so cancellation cannot create more simultaneous Argon2 operations than the limit.
-    async with password_work_limiter(settings):
-        return await anyio.to_thread.run_sync(PASSWORD_HASHER.hash, password, abandon_on_cancel=False)
+    return await run_password_work(PASSWORD_HASHER.hash, password, settings=settings)
 
 
 async def verify_password(password_hash: str, password: str, settings: Settings) -> tuple[bool, bool]:
@@ -82,8 +96,33 @@ async def verify_password(password_hash: str, password: str, settings: Settings)
         except (InvalidHashError, VerificationError, VerifyMismatchError):
             return False, False
 
-    async with password_work_limiter(settings):
-        return await anyio.to_thread.run_sync(verify, abandon_on_cancel=False)
+    return await run_password_work(verify, settings=settings)
+
+
+def reset_auth_rate_limits() -> None:
+    """Test-only reset for the process-local public authentication limiter."""
+    with _auth_rate_limit_lock:
+        _auth_rate_limit_events.clear()
+
+
+def enforce_auth_rate_limit(request: Request, operation: str, settings: Settings) -> None:
+    """Apply a bounded per-client, per-operation limit before expensive password work."""
+    client = request.client.host if request.client else "unknown"
+    key = (operation, client)
+    now = time.monotonic()
+    window = int(settings.auth_rate_limit_window_seconds)
+    with _auth_rate_limit_lock:
+        events = _auth_rate_limit_events.setdefault(key, deque())
+        while events and events[0] <= now - window:
+            events.popleft()
+        if len(events) >= int(settings.auth_rate_limit_requests):
+            retry_after = max(1, int(events[0] + window - now) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="rate_limited",
+                headers={"Retry-After": str(retry_after)},
+            )
+        events.append(now)
 
 
 def reject_untrusted_origin(request: Request, settings: Settings) -> None:

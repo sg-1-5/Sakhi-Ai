@@ -221,3 +221,22 @@ Verified clean merge commit `2d3b22e` on `feature/platform-auth` against `origin
 ## CI integration configuration fix · 2026-12-13
 
 The hosted integration job failed before startup because Compose correctly required `AUTH_SECRET_KEY`, while the workflow supplied no CI environment value. Added a synthetic CI-only key at workflow scope; production and local development still obtain their secret from private configuration. Local validation with that same synthetic value passed: `docker compose config --quiet` and `git diff --check` both succeeded. Hosted CI has not yet rerun.
+
+## Sprint 2A request-changes remediation · 2026-12-13
+
+Addressed the authentication acceptance review findings without modifying `ai-service/`, shared OpenAPI, frontend features, or existing persistence migrations.
+
+- Registration and login are synchronous FastAPI handlers, so their SQLAlchemy operations execute in FastAPI worker threads rather than the asynchronous event loop. They explicitly roll back the read transaction before handing off Argon2 work, releasing checked-out connections while password work runs.
+- Password permits now use an explicit per-operation borrower. The permit is released only in `finally` after `abandon_on_cancel=False` waits for active Argon2 work to finish; cancellation cannot release capacity while memory-hard work remains active.
+- Invalid `Settings` construction is wrapped as a safe `SettingsConfigurationError`, which is rendered as generic `503 service_unavailable` instead of returning Pydantic configuration details that can contain database URLs or secrets.
+- Added bounded in-process per-client/per-operation rate limits for public registration and login, with `429 rate_limited` and `Retry-After`. Defaults are 10 attempts per 60 seconds and remain deployment-configurable. Distributed rate limiting at the edge remains required for multi-instance production deployment.
+- Production mode now requires explicit HTTPS `AUTH_ALLOWED_ORIGINS`; Compose passes `ENVIRONMENT`, origins, and rate-limit settings through to the backend. Production cookies remain `Secure`, `HttpOnly`, and `SameSite=Lax`.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Full restricted-role PostgreSQL backend suite | **28 passed, 0 failed, 0 skipped** in **10.05 s**. |
+| Focused authentication primitive/health tests | **10 passed** in **3.16 s**. Covers safe configuration errors, rate-limit headers, cancellation ownership, and production HTTPS-origin/cookie rules. |
+| Shared contract tests | **2 passed**. |
+| Ruff, production-mode Compose config, `git diff --check` | Passed. |
+
+GitHub CLI and browser automation access were unavailable on this workstation, so the open PR base could not be changed programmatically. Retarget it from `main` to `develop` in GitHub before re-requesting review. Hosted CI must be rerun after these changes are committed and pushed.

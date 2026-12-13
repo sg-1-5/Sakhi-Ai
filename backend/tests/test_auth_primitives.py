@@ -1,18 +1,22 @@
 import asyncio
+import os
 
 import anyio
 import anyio.lowlevel
+import pytest
 from fastapi import Response
 
 from app.auth import (
     csrf_for_session,
+    enforce_auth_rate_limit,
     hash_password,
     issue_session,
     password_work_limiter,
+    reset_auth_rate_limits,
     token_hash,
     verify_password,
 )
-from app.config import Settings
+from app.config import Settings, SettingsConfigurationError, get_settings
 from app.models import Account
 
 
@@ -65,11 +69,22 @@ def test_production_session_cookie_is_secure_http_only_and_lax() -> None:
         database_url="postgresql+psycopg://synthetic:synthetic@localhost:5432/sakhi_test",
         auth_secret_key="s" * 32,
         environment="production",
+        auth_allowed_origins="https://app.example.test",
     )
     issue_session(response, Account(email="cookie@example.test", password_hash="synthetic"), Recorder(), production)
 
     cookie = response.headers["set-cookie"].lower()
     assert added and "secure" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+
+
+def test_production_rejects_non_https_allowed_origins() -> None:
+    with pytest.raises(ValueError, match="production origins"):
+        Settings(
+            database_url="postgresql+psycopg://synthetic:synthetic@localhost:5432/sakhi_test",
+            auth_secret_key="s" * 32,
+            environment="production",
+            auth_allowed_origins="http://localhost:3000",
+        )
 
 
 def test_password_work_limiter_releases_cancelled_waiters() -> None:
@@ -99,3 +114,44 @@ def test_password_work_limiter_releases_cancelled_waiters() -> None:
         assert limiter.borrowed_tokens == 0
 
     asyncio.run(exercise())
+
+
+def test_auth_rate_limit_sets_retry_after() -> None:
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    configured = Settings(
+        database_url="postgresql+psycopg://synthetic:synthetic@localhost:5432/sakhi_test",
+        auth_secret_key="s" * 32,
+        auth_rate_limit_requests=1,
+    )
+    request = Request({"type": "http", "client": ("127.0.0.1", 12345), "headers": []})
+    reset_auth_rate_limits()
+    enforce_auth_rate_limit(request, "login", configured)
+    try:
+        enforce_auth_rate_limit(request, "login", configured)
+    except HTTPException as error:
+        assert error.status_code == 429
+        assert error.headers == {"Retry-After": "60"}
+    else:
+        raise AssertionError("expected rate limit")
+    finally:
+        reset_auth_rate_limits()
+
+
+def test_invalid_server_configuration_does_not_include_secret(monkeypatch) -> None:
+    get_settings.cache_clear()
+    monkeypatch.setenv("DATABASE_URL", "not-a-database-url-with-secret")
+    monkeypatch.setenv("AUTH_SECRET_KEY", "s" * 32)
+    try:
+        try:
+            get_settings()
+        except SettingsConfigurationError as error:
+            assert "secret" not in str(error).lower()
+            assert "database" not in str(error).lower()
+        else:
+            raise AssertionError("expected safe configuration error")
+    finally:
+        get_settings.cache_clear()
+        os.environ.pop("DATABASE_URL", None)
+        os.environ.pop("AUTH_SECRET_KEY", None)

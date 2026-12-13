@@ -1,6 +1,7 @@
 import hmac
 from datetime import UTC, datetime
 
+import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from app.auth import (
     SESSION_COOKIE,
     AuthenticatedAccount,
     csrf_for_session,
+    enforce_auth_rate_limit,
     get_authenticated_account,
     hash_password,
     issue_session,
@@ -84,7 +86,7 @@ def registration_replay(
 
 
 @router.post("/register", response_model=AccountResponse, status_code=201)
-async def register(
+def register(
     credentials: Credentials,
     request: Request,
     response: Response,
@@ -93,12 +95,16 @@ async def register(
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=128),
 ) -> AccountResponse:
     reject_untrusted_origin(request, settings)
+    enforce_auth_rate_limit(request, "register", settings)
     fingerprint = registration_fingerprint(credentials.email, credentials.password, settings)
     replay = registration_replay(db, credentials.email, idempotency_key, fingerprint)
     if replay is not None:
         no_store(response)
         return replay
-    account = Account(email=credentials.email, password_hash=await hash_password(credentials.password, settings))
+    # Release the read transaction and its connection before memory-hard password work.
+    db.rollback()
+    password_hash = anyio.from_thread.run(hash_password, credentials.password, settings)
+    account = Account(email=credentials.email, password_hash=password_hash)
     account.profile = Profile(display_name="Member", timezone="UTC", locale="en")
     try:
         db.add(account)
@@ -127,7 +133,7 @@ async def register(
 
 
 @router.post("/login", response_model=SessionResponse)
-async def login(
+def login(
     credentials: Credentials,
     request: Request,
     response: Response,
@@ -135,14 +141,26 @@ async def login(
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> SessionResponse:
     reject_untrusted_origin(request, settings)
-    account = db.scalar(select(Account).where(Account.email == credentials.email))
+    enforce_auth_rate_limit(request, "login", settings)
+    account_data = db.execute(
+        select(Account.id, Account.password_hash, Account.is_active).where(Account.email == credentials.email)
+    ).one_or_none()
+    # Do not hold a synchronous SQLAlchemy checkout while waiting on Argon2.
+    db.rollback()
     # Run a real Argon2 verification even for an unknown email to narrow timing differences.
-    password_hash = account.password_hash if account else DUMMY_PASSWORD_HASH
-    verified, needs_rehash = await verify_password(password_hash, credentials.password, settings)
-    if not account or not verified or not account.is_active:
+    password_hash = account_data.password_hash if account_data else DUMMY_PASSWORD_HASH
+    verified, needs_rehash = anyio.from_thread.run(verify_password, password_hash, credentials.password, settings)
+    if not account_data or not verified or not account_data.is_active:
+        raise HTTPException(status_code=401, detail="authentication_failed")
+    account = db.get(Account, account_data.id)
+    if account is None or not account.is_active or account.password_hash != password_hash:
         raise HTTPException(status_code=401, detail="authentication_failed")
     if needs_rehash:
-        account.password_hash = await hash_password(credentials.password, settings)
+        db.rollback()
+        account = db.get(Account, account_data.id)
+        if account is None or not account.is_active or account.password_hash != password_hash:
+            raise HTTPException(status_code=401, detail="authentication_failed")
+        account.password_hash = anyio.from_thread.run(hash_password, credentials.password, settings)
     session, csrf_token = issue_session(response, account, db, settings)
     db.commit()
     no_store(response)

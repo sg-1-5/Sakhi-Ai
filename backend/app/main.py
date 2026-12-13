@@ -6,10 +6,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.config import SettingsConfigurationError
 from app.routes_auth import router as auth_router
 
 app = FastAPI(title="Sakhi AI Application Backend", version="0.1.0")
 app.include_router(auth_router)
+
+
+@app.exception_handler(SettingsConfigurationError)
+async def invalid_server_configuration(_: Request, __: SettingsConfigurationError) -> JSONResponse:
+    """Do not reveal database URLs or auth secrets when server configuration is invalid."""
+    return JSONResponse(
+        status_code=503,
+        content={"error": {"code": "service_unavailable", "message": "Service temporarily unavailable."}, "request_id": str(uuid.uuid4())},
+    )
 
 
 @app.exception_handler(RequestValidationError)
