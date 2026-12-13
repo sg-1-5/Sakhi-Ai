@@ -1,0 +1,46 @@
+import re
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+
+ChatText = Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+UUID_TEXT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+class ChatInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    conversation_id: UUID | None = None
+    content: ChatText
+    confirm_proposal_id: UUID | None = None
+
+    @field_validator("conversation_id", "confirm_proposal_id", mode="before")
+    @classmethod
+    def validate_optional_id(cls, value: object) -> UUID:
+        # Missing fields use the default. The wire contract requires UUIDs when present.
+        if isinstance(value, UUID):
+            return value
+        if not isinstance(value, str) or UUID_TEXT.fullmatch(value) is None:
+            raise ValueError("Expected a UUID in canonical text form.")
+        return UUID(value)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Expected a non-blank message.")
+        return value
+
+
+class MockChatReply(BaseModel):
+    """The Sprint 1 success subset of the shared InternalChatReply schema."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    conversation_id: UUID
+    message_id: UUID
+    reply: ChatText
+    status: Literal["mock"]
+    proposal: None
+    citations: tuple[()]
