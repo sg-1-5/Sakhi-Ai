@@ -389,6 +389,29 @@ def test_only_the_isolated_app_accepts_signed_requests(verifier, signing_keys):
     assert provider_inputs == ["Synthetic sample"]
 
 
+def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch):
+    from app.graph_experiment import SyntheticChatWorkflow
+
+    async def unexpected_graph_call(*args, **kwargs):
+        pytest.fail("The HTTP route attempted to use the synthetic graph.")
+
+    monkeypatch.setattr(SyntheticChatWorkflow, "ainvoke", unexpected_graph_call)
+    key = signing_keys[0]
+    request = {"content": "Synthetic fixture: please diagnose me."}
+    assert post(app, sign(key), json=request).status_code == 401
+
+    isolated = create_app(delegation_verifier=verifier)
+    token = sign(key)
+    spoofed = {**request, "user_id": "synthetic-spoofed-identity"}
+    assert post(isolated, token, json=spoofed).status_code == 422
+    replay = post(isolated, token, json=request)
+    assert validate_response(replay, 409)["error"]["code"] == "token_replayed"
+    admitted = validate_response(post(isolated, sign(key), json=request), 200)
+    assert admitted["status"] == "mock"
+    assert admitted["reply"] == "Mock response for local testing."
+    assert ACCOUNT not in str(admitted)
+
+
 @pytest.mark.parametrize(
     "store_failure, wrong_scope, expected",
     [(False, False, 401), (False, True, 403), (True, False, 503)],

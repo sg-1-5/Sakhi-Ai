@@ -588,3 +588,81 @@ requires_professional_care = false
 | `git diff HEAD --check` and `git diff --no-index --check /dev/null <new-file>` for each new file | Passed. |
 
 See the [standalone examples and interview walkthrough](../ai-service/LANGCHAIN_SPRINT_3B.md). The AI changes are ready for a local commit as a synthetic experiment. Signed integration, deterministic clinical escalation, independent safety review and hosted CI remain future gates.
+
+## Sprint 3C · LangGraph fundamentals
+
+Implemented on the existing `feature/ai-langgraph` checkout at `c616c1c`, which includes the Sprint 3B pipeline and the merge from `origin/develop`. PR #7 and its source branch were left at their existing tips. Pinned `langgraph==1.3.3` next to `langchain-core==1.9.4`. The release supports Python 3.12 and declares `langchain-core>=1.4.7,<2`. [LangGraph release](https://pypi.org/project/langgraph/1.3.3/) · [Release dependency metadata](https://github.com/langchain-ai/langgraph/blob/288f404/libs/langgraph/pyproject.toml) · [Official quickstart](https://docs.langchain.com/oss/python/langgraph/quickstart)
+
+### Workflow and interview walkthrough
+
+The [graph experiment](../ai-service/app/graph_experiment.py) is a local, opt-in entry point for synthetic inputs. The shipped HTTP app still defaults to the mock provider, requires a verifier it does not configure by default, and retains its two-second provider deadline. Graph input carries message text alone. There is no auth context, identity, store, checkpointer, external tool, or runtime route configuration in graph state.
+
+```mermaid
+flowchart LR
+    S((START)) --> P[input_policy]
+    P -->|urgent| U[urgent_escalation]
+    P -->|restricted| R[restricted_request]
+    P -->|general| G[general_conversation]
+    G --> V[validate_output]
+    V -->|accept| E((END))
+    V -->|fallback| F[safe_fallback]
+    U --> E
+    R --> E
+    F --> E
+```
+
+- **StateGraph and typed state.** `WorkflowInput` carries `content`. `WorkflowState` adds fields for the route, parsed candidate, reply and failure. Nodes return partial `WorkflowUpdate` dictionaries. The `WorkflowResult` schema exposes only `route`, `reply` and an optional failure code. `TypedDict` describes dictionary shape for tooling and graph channels. `ChatInput` and the existing strict structured-output parser perform runtime data validation. [Graph state](https://docs.langchain.com/oss/python/langgraph/graph-api#schema)
+- **Nodes, edges and routing.** `START` sends each invocation to `input_policy`. Code normalizes the text and checks a synthetic heavy-bleeding-plus-fainting rule before checking restricted requests. The first conditional edge maps the policy result to one of three nodes. Urgent and restricted replies use fixed language and make zero model calls. The general branch runs the existing prompt, provider and parser sequence once. The validation node checks known unsafe text patterns and control characters. The second conditional edge sends acceptable text to `END` and failures through `safe_fallback`. The model's care and intent fields have no authority over either conditional edge. [Graph control flow](https://docs.langchain.com/oss/python/langgraph/graph-api#edges) · [Heavy vaginal bleeding guidance](https://www.healthdirect.gov.au/conditions/female-health/vaginal-bleeding#when-to-seek-urgent-care)
+- **Reducers.** A reducer tells LangGraph how to merge an incoming update into a state field. The default replaces that field's prior value and leaves other fields alone. Here one node writes each field per step, and every run starts with fresh state. An annotated reducer, such as `Annotated[list[str], operator.add]`, would concatenate list updates if the workflow needed an accumulating list. This graph uses the default reducers. [Reducers](https://docs.langchain.com/oss/python/langgraph/graph-api#reducers)
+- **Compilation and bounds.** `compile()` validates graph structure and builds the executable graph once per `SyntheticChatWorkflow` instance. Edges form an acyclic graph with a longest path of four application nodes. A six-super-step limit provides a second bound. The general node uses an independent, configurable provider budget, defaulting to two seconds. Timeout, transport exceptions, structured parse failures and rejected output produce fixed fallback text with a scrubbed code. Caller cancellation propagates. A provider that blocks the event loop or ignores cancellation indefinitely can delay return. A late successful result is discarded. [Compilation and step limit](https://docs.langchain.com/oss/python/langgraph/graph-api)
+- **`invoke` and `ainvoke`.** On a compiled graph, `invoke` is synchronous and requires a synchronous implementation on every node it reaches. `ainvoke` awaits async nodes, including the provider here. Use `await workflow.ainvoke(text)` inside async code or `asyncio.run(...)` from a synchronous script. The wrapper rejects global LangChain debug mode, runs with fresh callback context, and disables LangSmith tracing. [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api) · [Scoped trace configuration](https://docs.langchain.com/langsmith/trace-without-env-vars)
+- **LangChain and LangGraph.** The LangChain LCEL pipeline specifies how to produce a candidate within one node. LangGraph specifies which node runs next and how state updates flow. This is a workflow with code-defined transitions. An autonomous agent would let the model select actions or tools and decide when to keep iterating. Here the model contributes a candidate reply on the general branch, and Python owns every transition. [Workflows and agents](https://docs.langchain.com/oss/python/langgraph/workflows-agents)
+
+Run this example from `ai-service/` with the installed Python dependencies. It exercises the existing LangChain pipeline with a canned async transport.
+
+```python
+import asyncio
+import json
+
+from app.graph_experiment import SyntheticChatWorkflow
+from app.structured_experiment import StructuredChatExperiment
+
+
+async def generate_json(_system, _content, _schema):
+    return json.dumps({
+        "response_text": "Synthetic education reply.",
+        "language": "en",
+        "intent": "education",
+        "requires_professional_care": False,
+    })
+
+
+async def main():
+    workflow = SyntheticChatWorkflow(StructuredChatExperiment(generate_json))
+    for text in ("How are cycles counted?", "Please diagnose me."):
+        result = await workflow.ainvoke(text)
+        print(result["route"], result["reply"])
+
+
+asyncio.run(main())
+```
+
+### Limitations
+
+The English phrase rules and response checks cover a small synthetic fixture set. They can miss paraphrases, multilingual or obfuscated requests and unsafe model claims. They can also trigger on negated or quoted examples. Schema validation and phrase checks provide limited coverage of model behavior. Clinical wording and rules are provisional and need qualified and joint review before any real-user use. This sprint's verification uses synthetic transports and in-process ASGI tests.
+
+### Verification and handoff
+
+Checks used Python 3.12.13 in `/tmp/sakhi-sprint3c-venv`. Dependency installation succeeded after approved package-index access. An initial focused run stalled while awaiting a synchronous branch selector in the async graph. The final graph uses native async nodes and selectors, and the focused rerun passed all 32 graph tests.
+
+| Command | Actual result |
+| --- | --- |
+| From the root, `python3.12 -m venv /tmp/sakhi-sprint3c-venv` and `/tmp/sakhi-sprint3c-venv/bin/python -m pip --disable-pip-version-check install -r ai-service/requirements-dev.txt` | Installed LangGraph 1.3.3 and LangChain Core 1.9.4 together. |
+| From `ai-service/`, `timeout 90 /tmp/sakhi-sprint3c-venv/bin/python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **224 passed** in 3.44 s. New coverage includes graph transitions, route precedence, zero or one provider invocation, output policies, timeout, cancellation, the step limit, tracing isolation, and an in-process HTTP authorization and replay regression. |
+| From the root, `/tmp/sakhi-sprint3c-venv/bin/python -m unittest discover -s contracts -v` | **2 passed**. |
+| From `ai-service/`, `/tmp/sakhi-sprint3c-venv/bin/python -m ruff check .` and `/tmp/sakhi-sprint3c-venv/bin/python -m ruff format --check app/graph_experiment.py tests/test_graph_experiment.py tests/test_delegation.py` | Lint passed and all three changed Python files were already formatted. |
+| From the root, `/tmp/sakhi-sprint3c-venv/bin/python -m pip check` | No broken requirements found. |
+| From the root, `git diff --check` and `git diff --no-index --check /dev/null <new-file>` for each new Python file | Passed for tracked and new files. |
+| Executed the Python example above using the same environment with deprecation warnings treated as errors | Printed the expected general and restricted results using the canned transport. |
+
+Sprint 3C is ready for a local commit as a synthetic-only experiment. The working tree remains uncommitted. The default mock, signed network gate, and HTTP deadline retain their prior behavior. Live model quality, qualified and joint review, and hosted CI remain unverified.
