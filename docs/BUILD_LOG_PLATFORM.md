@@ -203,3 +203,17 @@ Focused acceptance review found and fixed three security defects without changin
 | Ruff, Compose configuration, `git diff --check` | Passed. |
 
 Remaining release work is operational rather than a Sprint 2A code defect: edge/WAF and per-account/IP registration/login rate limits, bounded process/replica concurrency sizing, credential-safe audit/metrics, lockout/recovery policy, HTTPS/production Origin configuration, secret rotation, and cross-owner review of shared authentication/security integration. Argon2 parameters remain 64 MiB, time cost 3, parallelism 4; they were not reduced.
+
+## Post-merge regression verification · 2026-12-13
+
+Verified clean merge commit `2d3b22e` on `feature/platform-auth` against `origin/develop`. The merge-base diff contains only intended platform authentication, Alembic, PostgreSQL bootstrap/configuration, tests, `.env.example`, and platform build-log changes; no `ai-service/`, frontend, or shared contract source file changed.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Backend Ruff and host authentication/health tests | Ruff passed; **7 passed** in 2.74 s. |
+| Merged AI-service compatibility | AI-service Ruff passed; **34 passed** in 1.78 s. The only warning was pytest cache directory access on Windows. |
+| Shared contract tests | **2 passed** in 0.019 s. |
+| `git diff --check` including `origin/develop...HEAD` | Passed. |
+| Compose configuration | Passed with `docker compose config --quiet`. |
+| PostgreSQL suite with restricted migration/runtime roles | **25 passed, 0 failed, 0 skipped** in **9.06 s** against the existing disposable synthetic database. |
+| Integrated Compose startup | `docker compose up --build --wait --wait-timeout 120` passed: PostgreSQL, backend, merged AI service, and frontend all became healthy. Backend and AI health endpoints returned their expected service identities. |
