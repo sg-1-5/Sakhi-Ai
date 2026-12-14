@@ -12,4 +12,5 @@ GRANT CONNECT ON DATABASE :"DBNAME" TO :"migration_user", :"runtime_user";
 GRANT CREATE ON DATABASE :"DBNAME" TO :"migration_user";
 GRANT USAGE, CREATE ON SCHEMA public TO :"migration_user";
 GRANT USAGE ON SCHEMA public TO :"runtime_user";
+ALTER SCHEMA public OWNER TO :"migration_user";
 SQL
