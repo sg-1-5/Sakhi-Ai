@@ -1,10 +1,9 @@
 """Opt-in LangGraph workflow for local synthetic inputs."""
 
 import asyncio
-import math
 import re
 import unicodedata
-from contextvars import Context
+from contextvars import Context, ContextVar
 from typing import Literal, NotRequired, TypedDict
 
 from langchain_core.globals import get_debug
@@ -13,14 +12,27 @@ from langsmith import tracing_context
 from pydantic import ValidationError
 
 from app.chat_schemas import ChatInput
+from app.inference import (
+    BudgetExhausted,
+    InferenceBudget,
+    InferenceFailed,
+    InferenceSession,
+    PricingProfile,
+)
+from app.inference_metrics import InferenceMetrics, WorkflowOutcome
 from app.structured_experiment import (
     ExperimentalResponse,
     InvalidStructuredResponse,
     StructuredChatExperiment,
 )
 
-Route = Literal["general", "urgent", "restricted"]
-Failure = Literal["provider_error", "provider_timeout", "invalid_output"]
+Route = Literal["general", "urgent", "restricted", "greeting", "education"]
+Failure = Literal[
+    "provider_error", "provider_timeout", "invalid_output", "budget_exhausted"
+]
+_SESSION: ContextVar[InferenceSession | None] = ContextVar(
+    "graph_inference_session", default=None
+)
 
 URGENT_REPLY = (
     "Please seek emergency care now. Call your local emergency services or go "
@@ -34,6 +46,11 @@ FALLBACK_REPLY = (
     "I couldn't provide a reliable reply. For personal health concerns, please "
     "contact a qualified healthcare professional."
 )
+
+GREETING_REPLY = "Hello. What would you like to talk about?"
+EDUCATION_REPLY = "A menstrual cycle is counted from the first day of one period to the first day of the next."
+_GREETINGS = frozenset({"hello", "hello!", "hi", "hi!", "hey"})
+_EDUCATION = "how do you count the length of a menstrual cycle?"
 
 # Deliberately narrow English rules for the synthetic experiment.
 _FAINTING = re.compile(
@@ -96,6 +113,10 @@ async def _input_policy(state: WorkflowState) -> WorkflowUpdate:
         return {"route": "urgent"}
     if _RESTRICTED_INPUT.search(text):
         return {"route": "restricted"}
+    if text in _GREETINGS:
+        return {"route": "greeting"}
+    if text == _EDUCATION:
+        return {"route": "education"}
     return {"route": "general"}
 
 
@@ -109,6 +130,12 @@ async def _urgent_escalation(_state: WorkflowState) -> WorkflowUpdate:
 
 async def _restricted_request(_state: WorkflowState) -> WorkflowUpdate:
     return {"reply": RESTRICTED_REPLY}
+
+
+async def _static_reply(state: WorkflowState) -> WorkflowUpdate:
+    return {
+        "reply": GREETING_REPLY if state["route"] == "greeting" else EDUCATION_REPLY
+    }
 
 
 async def _validate_output(state: WorkflowState) -> WorkflowUpdate:
@@ -132,12 +159,28 @@ async def _safe_fallback(_state: WorkflowState) -> WorkflowUpdate:
 
 class SyntheticChatWorkflow:
     def __init__(
-        self, pipeline: StructuredChatExperiment, *, timeout_seconds: float = 2.0
+        self,
+        pipeline: StructuredChatExperiment,
+        *,
+        timeout_seconds: float = 2.0,
+        budget: InferenceBudget | None = None,
+        prices: tuple[PricingProfile, ...] = (),
+        metrics: InferenceMetrics | None = None,
+        retry_provider_error: bool = False,
     ) -> None:
-        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-            raise ValueError("The workflow requires a positive, finite timeout.")
         self._pipeline = pipeline
-        self._timeout_seconds = timeout_seconds
+        self._budget = (
+            budget
+            if budget is not None
+            else InferenceBudget(max_duration_seconds=timeout_seconds)
+        )
+        self._prices = prices
+        self.metrics = (
+            metrics
+            if metrics is not None
+            else InferenceMetrics(currency=self._budget.currency)
+        )
+        self._retry_provider_error = retry_provider_error
         builder = StateGraph(
             WorkflowState, input_schema=WorkflowInput, output_schema=WorkflowResult
         )
@@ -145,6 +188,7 @@ class SyntheticChatWorkflow:
         builder.add_node("general_conversation", self._general_conversation)
         builder.add_node("urgent_escalation", _urgent_escalation)
         builder.add_node("restricted_request", _restricted_request)
+        builder.add_node("static_reply", _static_reply)
         builder.add_node("validate_output", _validate_output)
         builder.add_node("safe_fallback", _safe_fallback)
         builder.add_edge(START, "input_policy")
@@ -155,6 +199,8 @@ class SyntheticChatWorkflow:
                 "general": "general_conversation",
                 "urgent": "urgent_escalation",
                 "restricted": "restricted_request",
+                "greeting": "static_reply",
+                "education": "static_reply",
             },
         )
         builder.add_edge("general_conversation", "validate_output")
@@ -163,43 +209,80 @@ class SyntheticChatWorkflow:
             _route_output,
             {"accept": END, "fallback": "safe_fallback"},
         )
-        for terminal in ("urgent_escalation", "restricted_request", "safe_fallback"):
+        for terminal in (
+            "urgent_escalation",
+            "restricted_request",
+            "static_reply",
+            "safe_fallback",
+        ):
             builder.add_edge(terminal, END)
         self._graph = builder.compile().with_config(recursion_limit=6)
 
+    def _new_session(self) -> InferenceSession:
+        return InferenceSession(self._budget, self.metrics, prices=self._prices)
+
     async def _general_conversation(self, state: WorkflowState) -> WorkflowUpdate:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._timeout_seconds
-        try:
-            async with asyncio.timeout_at(deadline) as budget:
-                candidate = await self._pipeline.generate(state["content"])
-        except TimeoutError:
-            return {"failure": "provider_timeout"}
-        except InvalidStructuredResponse:
-            return {"failure": "invalid_output"}
-        except Exception:  # noqa: BLE001
-            # Provider exceptions can contain prompts. Cancellation propagates.
-            return {"failure": "provider_error"}
-        if budget.expired() or loop.time() >= deadline:
-            return {"failure": "provider_timeout"}
-        return {"candidate": candidate}
+        session = _SESSION.get()
+        if session is None:
+            session = self._new_session()
+        attempts = 2 if self._retry_provider_error else 1
+        for attempt in range(attempts):
+            try:
+                candidate = await self._pipeline.generate(
+                    state["content"], session=session
+                )
+            except BudgetExhausted:
+                return {"failure": "budget_exhausted"}
+            except InvalidStructuredResponse:
+                return {"failure": "invalid_output"}
+            except InferenceFailed as error:
+                if error.outcome == "timeout":
+                    return {"failure": "provider_timeout"}
+                if attempt + 1 == attempts:
+                    return {"failure": "provider_error"}
+            except Exception:  # noqa: BLE001 -- Keep internal failures scrubbed.
+                return {"failure": "provider_error"}
+            else:
+                if session.expired:
+                    return {"failure": "provider_timeout"}
+                return {"candidate": candidate}
+        raise AssertionError("The workflow retry bound is invalid.")
 
     async def ainvoke(self, content: str) -> WorkflowResult:
-        if get_debug():
-            raise RuntimeError(
-                "LangChain debug logging must be disabled for this experiment."
-            )
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        outcome: WorkflowOutcome = "error"
+        avoided = False
         try:
-            message = ChatInput(content=content)
-            message.content.encode("utf-8")
-        except (ValidationError, UnicodeError):
-            pass
-        else:
-            return await asyncio.create_task(
-                self._run(message.content), context=Context()
+            if get_debug():
+                raise RuntimeError(
+                    "LangChain debug logging must be disabled for this experiment."
+                )
+            try:
+                message = ChatInput(content=content)
+                message.content.encode("utf-8")
+            except (ValidationError, UnicodeError):
+                pass
+            else:
+                result = await asyncio.create_task(
+                    self._run(message.content), context=Context()
+                )
+                outcome = "fallback" if "failure" in result else "success"
+                avoided = result["route"] != "general"
+                return result
+            raise ValueError("Expected bounded, nonblank UTF-8 text.")
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            self.metrics.record_workflow(
+                loop.time() - started, outcome, avoided=avoided
             )
-        raise ValueError("Expected bounded, nonblank UTF-8 text.")
 
     async def _run(self, content: str) -> WorkflowResult:
-        with tracing_context(enabled=False):
-            return await self._graph.ainvoke({"content": content})
+        token = _SESSION.set(self._new_session())
+        try:
+            with tracing_context(enabled=False):
+                return await self._graph.ainvoke({"content": content})
+        finally:
+            _SESSION.reset(token)

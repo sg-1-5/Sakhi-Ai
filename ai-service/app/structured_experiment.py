@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from contextvars import Context
+from contextvars import Context, ContextVar
 from typing import Annotated, Literal
 
 from langchain_core.globals import get_debug
@@ -22,6 +22,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.chat_schemas import CHAT_TEXT_MAX_LENGTH
+from app.inference import InferenceCall, InferenceSession, legacy_call
 from app.prompts import SAKHI_SYSTEM_PROMPT_V1
 
 
@@ -107,30 +108,64 @@ _PREPARE_PROMPT = (
 )
 
 _CONFIG = RunnableConfig(run_name="sakhi_structured_experiment")
+_SESSION: ContextVar[InferenceSession | None] = ContextVar(
+    "inference_session", default=None
+)
+PrepareJSON = Callable[[str, str, dict[str, object]], InferenceCall]
 
 
 class StructuredChatExperiment:
     def __init__(
-        self, generate_json: Callable[[str, str, dict[str, object]], Awaitable[str]]
+        self,
+        generate_json: Callable[[str, str, dict[str, object]], Awaitable[str]]
+        | None = None,
+        *,
+        prepare_json: PrepareJSON | None = None,
     ) -> None:
+        if (generate_json is None) == (prepare_json is None):
+            raise ValueError("Supply exactly one structured transport.")
+
         async def request(prompt: ChatPromptValue) -> str:
             system, human = prompt.to_messages()
-            return await generate_json(
-                system.text, human.text, ExperimentalResponse.model_json_schema()
+            arguments = (
+                system.text,
+                human.text,
+                ExperimentalResponse.model_json_schema(),
             )
+            session = _SESSION.get()
+            if generate_json is not None:
+                if session is None:
+                    return await generate_json(*arguments)
+                call = legacy_call(lambda: generate_json(*arguments))
+            else:
+                assert prepare_json is not None
+                if session is None:
+                    raise ValueError(
+                        "The metered transport requires an inference session."
+                    )
+                call = prepare_json(*arguments)
+            return (await session.dispatch(call)).text
 
         self._chain = RunnableSequence(
             _PREPARE_PROMPT, RunnableLambda(request), StrictResponseParser()
         )
 
-    async def generate(self, content: str, /) -> ExperimentalResponse:
+    async def generate(
+        self, content: str, /, *, session: InferenceSession | None = None
+    ) -> ExperimentalResponse:
         if get_debug():
             raise RuntimeError(
                 "LangChain debug logging must be disabled for this experiment."
             )
         # Start with fresh context so ambient LangChain callbacks cannot observe payloads.
-        return await asyncio.create_task(self._run(content), context=Context())
+        return await asyncio.create_task(self._run(content, session), context=Context())
 
-    async def _run(self, content: str) -> ExperimentalResponse:
-        with tracing_context(enabled=False):
-            return await self._chain.ainvoke(content, config=_CONFIG)
+    async def _run(
+        self, content: str, session: InferenceSession | None
+    ) -> ExperimentalResponse:
+        token = _SESSION.set(session)
+        try:
+            with tracing_context(enabled=False):
+                return await self._chain.ainvoke(content, config=_CONFIG)
+        finally:
+            _SESSION.reset(token)

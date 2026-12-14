@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated
 from uuid import uuid4
 
@@ -8,6 +9,8 @@ from pydantic import ValidationError
 from app.chat import ProviderUnavailable, UnsupportedConfirmation, generate_chat_reply
 from app.chat_schemas import ChatInput, ChatReply
 from app.delegation import CHAT_SCOPE, DelegationError, TrustedChatContext
+from app.inference import InferenceSession
+from app.inference_metrics import WorkflowOutcome
 from app.providers import ChatProvider
 from app.request_body import InvalidChatBody, read_bounded_body
 
@@ -110,10 +113,22 @@ async def post_chat_message(
     request: Request,
     response: Response,
 ) -> ChatReply:
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    state = request.app.state
+    metrics = state.inference_metrics
+    outcome: WorkflowOutcome = "error"
     try:
-        reply = await generate_chat_reply(
-            message, provider, status=request.app.state.chat_reply_status
+        session = InferenceSession(
+            state.inference_budget, metrics, prices=state.inference_prices
         )
+        reply = await generate_chat_reply(
+            message, provider, status=state.chat_reply_status, session=session
+        )
+        outcome = "success"
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
     except UnsupportedConfirmation:
         raise ChatHTTPError(
             422, "invalid_input", "Confirmation is unsupported in this chat mode."
@@ -122,6 +137,9 @@ async def post_chat_message(
         raise ChatHTTPError(
             503, "unavailable", "The chat provider is unavailable."
         ) from None
+
+    finally:
+        metrics.record_workflow(loop.time() - started, outcome)
 
     response.headers["Cache-Control"] = "no-store"
     return reply
