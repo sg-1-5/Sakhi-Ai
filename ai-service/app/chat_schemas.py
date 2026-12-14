@@ -4,7 +4,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
-ChatText = Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+CHAT_TEXT_MAX_LENGTH = 4000
+ChatText = Annotated[
+    str, StringConstraints(min_length=1, max_length=CHAT_TEXT_MAX_LENGTH)
+]
 UUID_TEXT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
@@ -33,14 +36,18 @@ class ChatInput(BaseModel):
         return value
 
 
-class MockChatReply(BaseModel):
-    """The Sprint 1 success subset of the shared InternalChatReply schema."""
+class ChatReply(BaseModel):
+    """Stateless success subset of the shared InternalChatReply schema."""
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
     conversation_id: UUID
     message_id: UUID
     reply: ChatText
-    status: Literal["mock"]
+    status: Literal["mock", "answered"]
     proposal: None
     citations: tuple[()]
+
+
+class MockChatReply(ChatReply):
+    status: Literal["mock"]
