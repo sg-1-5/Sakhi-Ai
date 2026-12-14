@@ -753,3 +753,109 @@ def test_concurrent_cross_scope_idempotency_conflict_is_sanitized(
         select(ConsentEvent).where(ConsentEvent.account_id == account.id)
     ).all()
     assert len(events) == 1
+
+
+def test_period_routes_are_owned_idempotent_and_constraint_safe(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, ...]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as first, AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as second:
+                origin = "http://127.0.0.1:3000"
+                credentials = {
+                    "email": f"period-a-{unique}@example.test",
+                    "password": "synthetic-password-2030",
+                }
+                other = {
+                    "email": f"period-b-{unique}@example.test",
+                    "password": "synthetic-password-2030",
+                }
+                await first.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": origin, "Idempotency-Key": f"period-register-a-{unique}"},
+                    json=credentials,
+                )
+                await second.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": origin, "Idempotency-Key": f"period-register-b-{unique}"},
+                    json=other,
+                )
+                login = await first.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=credentials
+                )
+                second_login = await second.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=other
+                )
+                headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+                payload = {"date": "2030-04-01", "timezone": "Asia/Kolkata"}
+                start = await first.post(
+                    "/api/v1/periods",
+                    headers={**headers, "Idempotency-Key": f"period-start-{unique}"},
+                    json=payload,
+                )
+                replay = await first.post(
+                    "/api/v1/periods",
+                    headers={**headers, "Idempotency-Key": f"period-start-{unique}"},
+                    json=payload,
+                )
+                overlap = await first.post(
+                    "/api/v1/periods",
+                    headers={**headers, "Idempotency-Key": f"period-overlap-{unique}"},
+                    json={"date": "2030-04-02", "timezone": "Asia/Kolkata"},
+                )
+                period_id = start.json()["id"]
+                bad_end = await first.put(
+                    f"/api/v1/periods/{period_id}/end",
+                    headers={**headers, "Idempotency-Key": f"period-bad-end-{unique}"},
+                    json={"date": "2030-03-31"},
+                )
+                ended = await first.put(
+                    f"/api/v1/periods/{period_id}/end",
+                    headers={**headers, "Idempotency-Key": f"period-end-{unique}"},
+                    json={"date": "2030-04-04"},
+                )
+                foreign = await second.put(
+                    f"/api/v1/periods/{period_id}",
+                    headers={"Origin": origin, "X-CSRF-Token": second_login.json()["csrf_token"], "Idempotency-Key": f"period-foreign-{unique}"},
+                    json={"start_date": "2030-04-01", "end_date": "2030-04-04", "timezone": "UTC", "expected_revision": 2},
+                )
+                corrected = await first.put(
+                    f"/api/v1/periods/{period_id}",
+                    headers={**headers, "Idempotency-Key": f"period-correct-{unique}"},
+                    json={"start_date": "2030-04-01", "end_date": "2030-04-05", "timezone": "UTC", "expected_revision": 2},
+                )
+                deleted = await first.delete(
+                    f"/api/v1/periods/{period_id}",
+                    headers={**headers, "Idempotency-Key": f"period-delete-{unique}", "If-Match": '"3"'},
+                )
+                delete_replay = await first.delete(
+                    f"/api/v1/periods/{period_id}",
+                    headers={**headers, "Idempotency-Key": f"period-delete-{unique}", "If-Match": '"3"'},
+                )
+                return start, replay, overlap, bad_end, ended, foreign, corrected, deleted, delete_replay
+        finally:
+            app.dependency_overrides.clear()
+
+    start, replay, overlap, bad_end, ended, foreign, corrected, deleted, delete_replay = asyncio.run(exercise())
+    assert start.status_code == 201 and start.headers["cache-control"] == "no-store"
+    assert replay.status_code == 201 and replay.json() == start.json()
+    assert overlap.status_code == bad_end.status_code == 409
+    assert ended.status_code == 200 and ended.json()["revision"] == 2
+    assert foreign.status_code == 404
+    assert corrected.status_code == 200 and corrected.json()["revision"] == 3
+    assert deleted.status_code == delete_replay.status_code == 204
