@@ -848,3 +848,50 @@ asyncio.run(main())
 | From the root, `python -m pip --no-cache-dir check` and `git diff --check` | Passed. |
 
 Ready for a local commit of the AI-owned Sprint 3D slice. Cancellation remains cooperative, and the live probe verifies compatibility for one synthetic request. Production capacity, signed network traffic and clinical review remain outside this acceptance.
+
+## Sprints 3C and 3D final integration · 2026-12-15
+
+GitHub reports PR #7 merged to `develop` as `96d0ee7` and PR #9 merged as `b0183ac`. The remote `develop` SHA matched local `origin/develop` and was the merge base of `feature/ai-cost-aware` at `48f8ece`. The tip's second parent is `b0183ac`. The branch-only history comprised the LangGraph commit `c974dce`, the inference commit `193e53f`, and the two existing integration merges `d9dd96a` and `48f8ece`. Both merges reproduced without resolution changes. `git diff origin/develop...HEAD` contained 14 AI files and this log. The platform, shared contracts, Compose configuration, CI, delegation verifier and chat request schema matched `develop`. Review of the text-only changes and a targeted scan found no credentials or model weights. Test data was synthetic. [PR #7](https://github.com/sg-1-5/Sakhi-Ai/pull/7) · [PR #9](https://github.com/sg-1-5/Sakhi-Ai/pull/9)
+
+### Workflow and budget verification
+
+- The typed graph uses conditional edges for input routing and output acceptance. Urgent handling precedes restricted requests, greetings and allowlisted education. These four routes bypass the provider. General conversation goes through strict structured-output parsing and a separate text policy check. Invalid output, provider failure, timeout and budget denial produce fixed fallback text. The graph is acyclic with a six-super-step cap and supports at most one optional provider-error retry within the same inference session. Tests verify cancellation propagation and rejection of late results.
+- The provider-neutral dispatcher tracks measured, estimated and unknown token counts and prices usage with Decimal. It reserves capacity under a lock before provider I/O and settles each admitted attempt once in `finally`. Tests verify concurrent reservations, failed and cancelled attempts, malformed metadata, and denials at budget boundaries. Unknown consumption retains the corresponding reservation. Aggregate counters and fixed latency buckets omit prompt, identity, provider and model labels. The graph and structured pipeline disable external tracing.
+- The Ollama transport tests verify permissive call and output limits, measured token metadata and truncated-reply accounting. Strict input-token and cumulative-token budgets fail closed before transport dispatch until an adapter has a verified preflight bound for the fully rendered input. The earlier live synthetic Ollama check is recorded above. This integration run used mock transports for provider verification.
+
+### Consent compatibility
+
+The backend derives the account from its verified session. A write requires Origin and CSRF checks, a strict affirmative boolean for a grant, and the server-owned current version for the scope. The three approved scopes currently use `v1`. A missing event, stale version or current withdrawal denies use. An idempotent grant replay returns its historical receipt. The latest effective revision controls authorization.
+
+- Future historical health-record retrieval must go through canonical backend APIs. The backend must authorize the verified account and scope and check applicable current consent before access, retries or replay. A `history_retention` grant covers its approved retention purpose. Using records in AI inference requires joint approval for that purpose.
+- Conversation lookup requires account and thread authorization. Persisting transcripts or checkpoints requires current history-retention consent. Semantic storage and recall require current `semantic_memory` consent and the confirmation rules in the memory design. Withdrawal blocks new reads, writes and queued work covered by the withdrawn consent. Cleanup of retained derivatives follows the future approved purge policy. [Memory design](MEMORY_DESIGN.md)
+- External inference requires a separately approved processing purpose and provider data-handling terms before backend-authorized disclosure. The existing scopes supply no such permission. Recheck current consent before disclosure and on retries. The experiment has no identity, persistence, history retrieval, memory or tools. It is separate from the HTTP route. The packaged app has no delegation verifier configured and rejects chat before parsing the body. Synthetic signed tests exercise the isolated verifier, replay prevention and rejection of supplied identities.
+
+### Independent checks
+
+Local tests used Python 3.12.13 and existing AI and backend test environments. The database suite used a fresh loopback PostgreSQL 16.16 container and the repository's `infrastructure/postgres/bootstrap_ci_roles.py`. Both database roles lacked superuser, role-creation, database-creation and row-security bypass privileges. The Compose project used a separate volume, loopback ports and synthetic test credentials supplied from a temporary file.
+
+| Command | Actual result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **274 passed** in 4.36 s. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| Backend `python -m pytest -q -ra -o faulthandler_timeout=15` with restricted migration and runtime roles | **40 passed** in 9.57 s, zero skips. |
+| `python -m ruff check .` in both services, and `python -m ruff format --check` on the branch's changed Python files | Both lint checks passed. All 13 changed Python files were already formatted. |
+| `python -m pip --no-cache-dir check` in both service test environments | No broken requirements in either environment. |
+| `docker compose --profile migrations config --quiet` and `docker compose --profile migrations build` with an isolated project and synthetic environment | Configuration passed. AI, backend, migration and frontend images built with the normal Docker cache. |
+| `docker compose up --no-build --wait --wait-timeout 120 postgres backend ai-service frontend`, then `docker compose --profile migrations run --no-deps --rm backend-migrate` | All services became healthy, and Alembic reached `20261212_04`. HTTP smoke passed for both health endpoints, the frontend, and synthetic registration, login, consent policy validation, grant, withdrawal and historical replay. In the AI image the default was mock, the inference deadline was two seconds, the verifier was unset, and unsigned and invalid-delegation chat returned `401`. The isolated containers, network and database volume were removed afterward. |
+| Root `git diff --check` and `git diff --check origin/develop...HEAD` | Passed. |
+
+### Benchmark reproduction
+
+Ran `python -W error::DeprecationWarning benchmark_inference.py` from `ai-service/` with tracing flags and tracing credentials unset. All nine rows matched prior acceptance for every field except measured timings. At 10,000 requests per scenario, all routes and expected outcomes matched, with zero unexpected workflow errors.
+
+| Scenario | Model attempts | Successful workflows | Fallbacks | Simulated USD | Reduction vs baseline | Mock workflows/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 11,000 | 10,000 | 0 | 10.55 | 0.00% | 240.8 |
+| Deterministic routing | 5,000 | 10,000 | 0 | 4.85 | 54.03% | 245.3 |
+| Strict budget | 3,000 | 8,000 | 2,000 | 2.55 | 75.83% | 244.7 |
+
+Routing avoided 6,000 attempts and saved USD 5.70 at hypothetical prices with all workflows succeeding. Strict budgeting reduced the estimate by an additional USD 2.30 and returned 2,000 expected fallbacks. Actual external API expenditure was USD 0. Throughput measures serial mock execution on the verification host.
+
+The branch is ready for a pull request targeting `develop`, pending joint review and hosted CI. The final integration added only this log entry. The synthetic phrase rules still require qualified review before real-user use. Cancellation remains cooperative, and the ledger and metrics are process-local. Live performance, capacity and signed network integration remain outside this verification.
