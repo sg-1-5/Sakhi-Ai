@@ -22,8 +22,9 @@ from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.chat_schemas import CHAT_TEXT_MAX_LENGTH
-from app.inference import InferenceCall, InferenceSession, legacy_call
+from app.inference import InferenceSession, legacy_call
 from app.prompts import SAKHI_SYSTEM_PROMPT_V1
+from app.providers import PrepareJSON
 
 
 class ExperimentalResponse(BaseModel):
@@ -111,7 +112,6 @@ _CONFIG = RunnableConfig(run_name="sakhi_structured_experiment")
 _SESSION: ContextVar[InferenceSession | None] = ContextVar(
     "inference_session", default=None
 )
-PrepareJSON = Callable[[str, str, dict[str, object]], InferenceCall]
 
 
 class StructuredChatExperiment:

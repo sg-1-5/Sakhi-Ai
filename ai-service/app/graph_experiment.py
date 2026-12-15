@@ -238,7 +238,7 @@ class SyntheticChatWorkflow:
             except InferenceFailed as error:
                 if error.outcome == "timeout":
                     return {"failure": "provider_timeout"}
-                if attempt + 1 == attempts:
+                if not error.retryable or attempt + 1 == attempts:
                     return {"failure": "provider_error"}
             except Exception:  # noqa: BLE001 -- Keep internal failures scrubbed.
                 return {"failure": "provider_error"}
