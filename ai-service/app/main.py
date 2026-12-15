@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI
@@ -5,6 +7,12 @@ from pydantic import BaseModel
 
 from app.chat_api import ChatHTTPError, chat_error_response
 from app.chat_api import router as chat_router
+from app.delegation import DelegationVerifier
+from app.inference import InferenceBudget, PricingProfile
+from app.inference_metrics import InferenceMetrics
+from app.ollama import open_ollama_provider
+from app.provider_config import ProviderSettings
+from app.providers import MockChatProvider
 
 
 class HealthResponse(BaseModel):
@@ -16,12 +24,43 @@ async def health() -> HealthResponse:
     return HealthResponse()
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Sakhi AI Service", version="0.1.0")
+def create_app(
+    *,
+    delegation_verifier: DelegationVerifier | None = None,
+    settings: ProviderSettings | None = None,
+    inference_budget: InferenceBudget | None = None,
+    inference_prices: tuple[PricingProfile, ...] = (),
+) -> FastAPI:
+    settings = settings if settings is not None else ProviderSettings()
+    ollama = settings.ollama
+    budget = inference_budget if inference_budget is not None else InferenceBudget()
+    if budget.max_duration_seconds > 2:
+        raise ValueError("The HTTP inference deadline is at most two seconds.")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if ollama is None:
+            yield
+            return
+        async with open_ollama_provider(ollama) as provider:
+            app.state.chat_provider = provider
+            try:
+                yield
+            finally:
+                app.state.chat_provider = None
+
+    app = FastAPI(title="Sakhi AI Service", version="0.1.0", lifespan=lifespan)
+    app.state.chat_provider = MockChatProvider() if ollama is None else None
+    app.state.inference_budget = budget
+    app.state.inference_prices = inference_prices
+    app.state.inference_metrics = InferenceMetrics(currency=budget.currency)
+    app.state.chat_reply_status = "mock" if ollama is None else "answered"
+    # Supply a verifier only when constructing an isolated synthetic test app.
+    app.state.delegation_verifier = delegation_verifier
     app.get("/health", response_model=HealthResponse, tags=["operations"])(health)
     app.include_router(chat_router)
     app.add_exception_handler(ChatHTTPError, chat_error_response)
     return app
 
 
-app = create_app()
+app = create_app(settings=ProviderSettings.from_env())

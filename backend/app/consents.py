@@ -13,7 +13,20 @@ from app.config import Settings
 from app.models import ConsentEvent, IdempotencyRecord
 
 APPROVED_CONSENT_SCOPES = ("semantic_memory", "reminders", "history_retention")
+CURRENT_CONSENT_POLICY_VERSIONS = {
+    "semantic_memory": "v1",
+    "reminders": "v1",
+    "history_retention": "v1",
+}
 CONSENT_SET_OPERATION = "consents.set"
+
+
+class ConsentLockUnavailable(RuntimeError):
+    """The transaction could not acquire its short-lived advisory lock."""
+
+
+def is_current_consent_policy(scope: str, policy_version: str) -> bool:
+    return CURRENT_CONSENT_POLICY_VERSIONS.get(scope) == policy_version
 
 
 def consent_fingerprint(scope: str, granted: bool, policy_version: str, settings: Settings) -> str:
@@ -48,15 +61,19 @@ def has_affirmative_consent(session: Session, account_id: UUID, scope: str) -> b
     if scope not in APPROVED_CONSENT_SCOPES:
         return False
     event = latest_consent_events(session, account_id).get(scope)
-    return bool(event and event.granted)
+    return bool(event and event.granted and is_current_consent_policy(scope, event.policy_version))
 
 
-def _lock_scope(session: Session, account_id: UUID, scope: str) -> None:
+def _lock_scope(session: Session, account_id: UUID, scope: str, timeout_seconds: int) -> None:
     # PostgreSQL transaction advisory lock serializes concurrent appends for one account/scope.
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"sakhi-consent-v1:{account_id}:{scope}"},
-    )
+    session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": f"{timeout_seconds * 1000}ms"})
+    try:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"sakhi-consent-v1:{account_id}:{scope}"},
+        )
+    except Exception as error:
+        raise ConsentLockUnavailable from error
 
 
 def append_consent_event(
@@ -65,8 +82,9 @@ def append_consent_event(
     scope: str,
     granted: bool,
     policy_version: str,
+    lock_timeout_seconds: int,
 ) -> ConsentEvent:
-    _lock_scope(session, account_id, scope)
+    _lock_scope(session, account_id, scope, lock_timeout_seconds)
     current_revision = session.scalar(
         select(ConsentEvent.revision)
         .where(ConsentEvent.account_id == account_id, ConsentEvent.scope == scope)

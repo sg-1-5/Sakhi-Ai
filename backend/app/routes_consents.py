@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,9 +16,11 @@ from app.auth import (
 from app.config import Settings, get_settings
 from app.consents import (
     APPROVED_CONSENT_SCOPES,
+    ConsentLockUnavailable,
     append_consent_event,
     consent_fingerprint,
     consent_response_body,
+    is_current_consent_policy,
     latest_consent_events,
     replay_consent_change,
     store_consent_replay,
@@ -33,7 +35,7 @@ class ConsentChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scope: ConsentScope
-    granted: bool
+    granted: StrictBool
     policy_version: str = Field(min_length=1, max_length=40)
 
 
@@ -71,6 +73,8 @@ def set_consent(
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=128),
 ) -> ConsentResponse:
     require_csrf_and_origin(request, context, settings)
+    if not is_current_consent_policy(change.scope, change.policy_version):
+        raise HTTPException(status_code=422, detail="unsupported_policy_version")
     fingerprint = consent_fingerprint(change.scope, change.granted, change.policy_version, settings)
     try:
         replay = replay_consent_change(db, context.account.id, idempotency_key, fingerprint)
@@ -78,7 +82,12 @@ def set_consent(
             no_store(response)
             return ConsentResponse.model_validate(replay)
         event = append_consent_event(
-            db, context.account.id, change.scope, change.granted, change.policy_version
+            db,
+            context.account.id,
+            change.scope,
+            change.granted,
+            change.policy_version,
+            settings.consent_lock_timeout_seconds,
         )
         body = consent_response_body(event)
         store_consent_replay(db, context.account.id, idempotency_key, fingerprint, body)
@@ -104,5 +113,12 @@ def set_consent(
             no_store(response)
             return ConsentResponse.model_validate(replay)
         raise HTTPException(status_code=409, detail="consent_conflict") from None
+    except ConsentLockUnavailable:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="consent_unavailable",
+            headers={"Retry-After": "1"},
+        ) from None
     no_store(response)
     return ConsentResponse.model_validate(body)
