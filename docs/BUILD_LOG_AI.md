@@ -588,3 +588,310 @@ requires_professional_care = false
 | `git diff HEAD --check` and `git diff --no-index --check /dev/null <new-file>` for each new file | Passed. |
 
 See the [standalone examples and interview walkthrough](../ai-service/LANGCHAIN_SPRINT_3B.md). The AI changes are ready for a local commit as a synthetic experiment. Signed integration, deterministic clinical escalation, independent safety review and hosted CI remain future gates.
+
+## Sprint 3C · LangGraph fundamentals
+
+Implemented on the existing `feature/ai-langgraph` checkout at `c616c1c`, which includes the Sprint 3B pipeline and the merge from `origin/develop`. PR #7 and its source branch were left at their existing tips. Pinned `langgraph==1.3.3` next to `langchain-core==1.9.4`. The release supports Python 3.12 and declares `langchain-core>=1.4.7,<2`. [LangGraph release](https://pypi.org/project/langgraph/1.3.3/) · [Release dependency metadata](https://github.com/langchain-ai/langgraph/blob/288f404/libs/langgraph/pyproject.toml) · [Official quickstart](https://docs.langchain.com/oss/python/langgraph/quickstart)
+
+### Workflow and interview walkthrough
+
+The [graph experiment](../ai-service/app/graph_experiment.py) is a local, opt-in entry point for synthetic inputs. The shipped HTTP app still defaults to the mock provider, requires a verifier it does not configure by default, and retains its two-second provider deadline. Graph input carries message text alone. There is no auth context, identity, store, checkpointer, external tool, or runtime route configuration in graph state.
+
+```mermaid
+flowchart LR
+    S((START)) --> P[input_policy]
+    P -->|urgent| U[urgent_escalation]
+    P -->|restricted| R[restricted_request]
+    P -->|general| G[general_conversation]
+    G --> V[validate_output]
+    V -->|accept| E((END))
+    V -->|fallback| F[safe_fallback]
+    U --> E
+    R --> E
+    F --> E
+```
+
+- **StateGraph and typed state.** `WorkflowInput` carries `content`. `WorkflowState` adds fields for the route, parsed candidate, reply and failure. Nodes return partial `WorkflowUpdate` dictionaries. The `WorkflowResult` schema exposes only `route`, `reply` and an optional failure code. `TypedDict` describes dictionary shape for tooling and graph channels. `ChatInput` and the existing strict structured-output parser perform runtime data validation. [Graph state](https://docs.langchain.com/oss/python/langgraph/graph-api#schema)
+- **Nodes, edges and routing.** `START` sends each invocation to `input_policy`. Code normalizes the text and checks a synthetic heavy-bleeding-plus-fainting rule before checking restricted requests. The first conditional edge maps the policy result to one of three nodes. Urgent and restricted replies use fixed language and make zero model calls. The general branch runs the existing prompt, provider and parser sequence once. The validation node checks known unsafe text patterns and control characters. The second conditional edge sends acceptable text to `END` and failures through `safe_fallback`. The model's care and intent fields have no authority over either conditional edge. [Graph control flow](https://docs.langchain.com/oss/python/langgraph/graph-api#edges) · [Heavy vaginal bleeding guidance](https://www.healthdirect.gov.au/conditions/female-health/vaginal-bleeding#when-to-seek-urgent-care)
+- **Reducers.** A reducer tells LangGraph how to merge an incoming update into a state field. The default replaces that field's prior value and leaves other fields alone. Here one node writes each field per step, and every run starts with fresh state. An annotated reducer, such as `Annotated[list[str], operator.add]`, would concatenate list updates if the workflow needed an accumulating list. This graph uses the default reducers. [Reducers](https://docs.langchain.com/oss/python/langgraph/graph-api#reducers)
+- **Compilation and bounds.** `compile()` validates graph structure and builds the executable graph once per `SyntheticChatWorkflow` instance. Edges form an acyclic graph with a longest path of four application nodes. A six-super-step limit provides a second bound. The general node uses an independent, configurable provider budget, defaulting to two seconds. Timeout, transport exceptions, structured parse failures and rejected output produce fixed fallback text with a scrubbed code. Caller cancellation propagates. A provider that blocks the event loop or ignores cancellation indefinitely can delay return. A late successful result is discarded. [Compilation and step limit](https://docs.langchain.com/oss/python/langgraph/graph-api)
+- **`invoke` and `ainvoke`.** On a compiled graph, `invoke` is synchronous and requires a synchronous implementation on every node it reaches. `ainvoke` awaits async nodes, including the provider here. Use `await workflow.ainvoke(text)` inside async code or `asyncio.run(...)` from a synchronous script. The wrapper rejects global LangChain debug mode, runs with fresh callback context, and disables LangSmith tracing. [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api) · [Scoped trace configuration](https://docs.langchain.com/langsmith/trace-without-env-vars)
+- **LangChain and LangGraph.** The LangChain LCEL pipeline specifies how to produce a candidate within one node. LangGraph specifies which node runs next and how state updates flow. This is a workflow with code-defined transitions. An autonomous agent would let the model select actions or tools and decide when to keep iterating. Here the model contributes a candidate reply on the general branch, and Python owns every transition. [Workflows and agents](https://docs.langchain.com/oss/python/langgraph/workflows-agents)
+
+Run this example from `ai-service/` with the installed Python dependencies. It exercises the existing LangChain pipeline with a canned async transport.
+
+```python
+import asyncio
+import json
+
+from app.graph_experiment import SyntheticChatWorkflow
+from app.structured_experiment import StructuredChatExperiment
+
+
+async def generate_json(_system, _content, _schema):
+    return json.dumps({
+        "response_text": "Synthetic education reply.",
+        "language": "en",
+        "intent": "education",
+        "requires_professional_care": False,
+    })
+
+
+async def main():
+    workflow = SyntheticChatWorkflow(StructuredChatExperiment(generate_json))
+    for text in ("How are cycles counted?", "Please diagnose me."):
+        result = await workflow.ainvoke(text)
+        print(result["route"], result["reply"])
+
+
+asyncio.run(main())
+```
+
+### Limitations
+
+The English phrase rules and response checks cover a small synthetic fixture set. They can miss paraphrases, multilingual or obfuscated requests and unsafe model claims. They can also trigger on negated or quoted examples. Schema validation and phrase checks provide limited coverage of model behavior. Clinical wording and rules are provisional and need qualified and joint review before any real-user use. This sprint's verification uses synthetic transports and in-process ASGI tests.
+
+### Verification and handoff
+
+Checks used Python 3.12.13 in `/tmp/sakhi-sprint3c-venv`. Dependency installation succeeded after approved package-index access. An initial focused run stalled while awaiting a synchronous branch selector in the async graph. The final graph uses native async nodes and selectors, and the focused rerun passed all 32 graph tests.
+
+| Command | Actual result |
+| --- | --- |
+| From the root, `python3.12 -m venv /tmp/sakhi-sprint3c-venv` and `/tmp/sakhi-sprint3c-venv/bin/python -m pip --disable-pip-version-check install -r ai-service/requirements-dev.txt` | Installed LangGraph 1.3.3 and LangChain Core 1.9.4 together. |
+| From `ai-service/`, `timeout 90 /tmp/sakhi-sprint3c-venv/bin/python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **224 passed** in 3.44 s. New coverage includes graph transitions, route precedence, zero or one provider invocation, output policies, timeout, cancellation, the step limit, tracing isolation, and an in-process HTTP authorization and replay regression. |
+| From the root, `/tmp/sakhi-sprint3c-venv/bin/python -m unittest discover -s contracts -v` | **2 passed**. |
+| From `ai-service/`, `/tmp/sakhi-sprint3c-venv/bin/python -m ruff check .` and `/tmp/sakhi-sprint3c-venv/bin/python -m ruff format --check app/graph_experiment.py tests/test_graph_experiment.py tests/test_delegation.py` | Lint passed and all three changed Python files were already formatted. |
+| From the root, `/tmp/sakhi-sprint3c-venv/bin/python -m pip check` | No broken requirements found. |
+| From the root, `git diff --check` and `git diff --no-index --check /dev/null <new-file>` for each new Python file | Passed for tracked and new files. |
+| Executed the Python example above using the same environment with deprecation warnings treated as errors | Printed the expected general and restricted results using the canned transport. |
+
+Sprint 3C is ready for a local commit as a synthetic-only experiment. The working tree remains uncommitted. The default mock, signed network gate, and HTTP deadline retain their prior behavior. Live model quality, qualified and joint review, and hosted CI remain unverified.
+
+## Sprint 3D · Cost-aware inference
+
+Implemented on `feature/ai-cost-aware` from `c974dce` for independent review. The HTTP route still runs direct chat with the default mock and a two-second deadline. The graph remains a separate synthetic experiment. The default HTTP app still has no delegation verifier. The local and remote-tracking refs for the PR #7 source branch, `feature/ai-sprint-3a`, both read `c616c1c` before and after the work.
+
+### Implementation walkthrough
+
+1. **Prepare the call.** The HTTP path prepares a direct chat call after authorization and request validation. The experimental graph checks urgent, restricted, greeting and educational rules in that order. General conversation goes through the existing LCEL prompt and Pydantic parser. LCEL hands the complete rendered prompt and schema to the adapter. A fresh inference session follows that request through dispatch and any eligible retry. Model text cannot select a route, raise a limit or alter authorization.
+2. **Reserve before sending.** `InferenceSession` atomically checks the monotonic request deadline, calls used, worst-case input, output cap, cumulative tokens and optional estimated cost. The lock covers the read-and-update and releases before provider I/O. Outstanding calls occupy capacity. A reservation can tighten the adapter's output cap to the request's remaining output and cumulative limits. The monetary check prices the full reservation and can refuse a call even if it might fit with shorter output. Strict checks require the relevant trusted adapter bounds and a matching price in the configured currency.
+3. **Dispatch and reconcile.** Each dispatch consumes a call slot, including failures, retries, timeouts and cancellations. A measured count can release the unused part of its reservation. Missing counts and heuristic estimates leave the corresponding reservation in place. Counts reported above a declared bound reject the result and close the ledger to further dispatch. A timeout or cancelled task cannot return a late answer. The experimental graph has a controlled fallback for budget exhaustion. The HTTP path uses its existing contract-shaped unavailable response.
+4. **Normalize usage at the adapter.** Ollama's `prompt_eval_count` and `eval_count` become independently validated measured counts. Invalid or absent values stay unknown, and a total is available only when both dimensions are available. Completed Ollama envelopes can carry measured usage even when the output is rejected, for example at the length cap. `num_predict` enforces the requested generation cap. `num_ctx` is a context setting. Ollama supplies no verified preflight bound for the fully templated input here, so strict input and cumulative limits refuse Ollama calls. Legacy string transports still work with the call and time limits, and strict limits require capabilities they explicitly provide. [Ollama chat metadata](https://docs.ollama.com/api/chat) · [Ollama generation options](https://docs.ollama.com/modelfile)
+5. **Price and aggregate.** A usage record carries the configured provider and model, per-dimension counts and source, total when available, elapsed wall time, outcome, one dispatched call, and estimated API cost in the session currency. Pricing uses Decimal by provider and model. Unknown prices, currency mismatches and incomplete usage leave commercial cost unknown. The trusted local Ollama and development mock paths report zero external API charges. Electricity, hardware, hosting and operations have separate costs.
+6. **Return only validated output.** The LCEL parser and graph output policy still gate model replies. Inference success means that the provider returned a usable transport reply before its deadline. A later parser or policy rejection counts as a workflow fallback and still consumes inference. At most one retry can be enabled by experiment code for provider errors. The graph defaults to one attempt and never retries parser rejection, timeout, budget refusal or cancellation.
+
+The synthetic static rules match a whole normalized message. There are five greeting variants (`hello`, `hello!`, `hi`, `hi!`, `hey`) and one matched question (`how do you count the length of a menstrual cycle?`) with a fixed educational answer. Normalization uses Unicode NFKC, case folding and whitespace collapsing. The safety checks run first, so appending an urgent or restricted fixture cannot trigger the static path. The education text is an allowlisted synthetic fixture and remains provisional for real users. [U.S. Office of Population Affairs](https://opa.hhs.gov/reproductive-health/understanding-fertility-basics)
+
+**Configuration.** Pass an immutable `InferenceBudget` and a tuple of `PricingProfile` objects to `create_app(inference_budget=..., inference_prices=...)` or `SyntheticChatWorkflow(..., budget=..., prices=...)`. The application default is one call and two seconds. Token and monetary ceilings are optional. HTTP configuration can tighten the two-second ceiling. Use `StructuredChatExperiment(prepare_json=provider.prepare_json)` for a metered structured adapter, or the existing positional string transport for legacy experiments. The original string-returning provider methods remain available for adapter-only probes. Use the workflow or HTTP path for accounting.
+
+**Files.** Added [inference.py](../ai-service/app/inference.py), [inference_metrics.py](../ai-service/app/inference_metrics.py), [benchmark_inference.py](../ai-service/benchmark_inference.py), and [test_inference.py](../ai-service/tests/test_inference.py). Updated the [HTTP handler](../ai-service/app/chat_api.py), [chat service](../ai-service/app/chat.py), [app factory](../ai-service/app/main.py), [provider protocol](../ai-service/app/providers.py), [Ollama adapter](../ai-service/app/ollama.py), [LCEL experiment](../ai-service/app/structured_experiment.py), [graph experiment](../ai-service/app/graph_experiment.py) and this build log.
+
+### Observability and future export
+
+`InferenceMetrics.snapshot()` exposes process-local counters and two fixed 51-bucket histograms including overflow. The histograms track count, elapsed-time sum and approximate p50, p95 and p99 upper bounds for attempts and workflows. Counters track completed workflow outcomes, dispatched and failed attempts, cancellations and timeouts, measured and estimated token sums, missing usage per dimension, API cost coverage, budget denials and baseline calls avoided. HTTP workflow counts cover requests reaching the handler after dependency validation. Graph counts cover invocations through `ainvoke`, including rejected input. Provider names and model IDs are present in per-attempt usage objects and absent from aggregate metric keys. Metrics contain no message text, model replies, account identifiers, health records, JWTs or secrets.
+
+For a future internal Prometheus exporter, expose counters with `_total` suffixes and export each histogram's cumulative buckets, `_count` and `_sum` in seconds. Scrape worker counters and histograms so Prometheus can aggregate rates and compute fleet percentiles with `histogram_quantile`. Use Grafana to chart inference and workflow latency, fallbacks, denials, missing usage and cost coverage. Show estimated API expenditure divided by successful workflow requests over the same interval, alongside success rate and unknown-cost attempts. Treat known spend as partial whenever unknown prices or usage contribute. Keep labels bounded and keep the scrape endpoint internal. [Prometheus histogram guidance](https://prometheus.io/docs/practices/histograms/)
+
+### Reproducible synthetic benchmark
+
+From `ai-service/`, run `python -W error::DeprecationWarning benchmark_inference.py`. The script prints nine JSON rows. It shuffles the same repeated ten-case traffic block for each size with seed 3103 and processes requests sequentially. The mix is 20% greetings, 20% static education, 10% urgent, 10% restricted, 20% ordinary general conversation, 10% recoverable provider failure and 10% larger requests. A normal simulated call uses 1,000 input and 300 output tokens. Larger cases use 1,800 input tokens. A simulated failed attempt consumes 1,000 input and 100 output tokens.
+
+- **A** charges one mock call for every request and one extra attempt for the recoverable fixture. For deterministic cases the harness executes a counterfactual dispatch without the structured parser and discards its answer, preserving the same safety route and reply for verification.
+- **B** runs deterministic routing with up to two attempts. The avoided-call baseline is one call per successful deterministic response, including urgent and restricted cases. The benchmark enables the single provider-error retry for general conversation.
+- **C** uses the same routes and retry policy with one attempt, 1,200 input tokens, 350 output tokens, 1,500 combined tokens, USD 0.0012 in estimated spend and a two-second inference deadline. The first failed attempts consume their slots. The larger cases exceed the preflight input cap. Both groups receive a fallback.
+
+#### Simulated usage and outcomes
+
+| Requests | Scenario | Attempted / completed calls | Failed attempts | Avoided calls | Input / output tokens | Simulated USD | Reduction vs A | Fallbacks / denials | Successful workflows | Correct routes |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | A | 110 / 100 | 10 | 0 | 118,000 / 31,000 | 0.1055 | 0.00% | 0 / 0 | 100 | 100/100 |
+| 100 | B | 50 / 40 | 10 | 60 | 58,000 / 13,000 | 0.0485 | 54.03% | 0 / 0 | 100 | 100/100 |
+| 100 | C | 30 / 20 | 10 | 60 | 30,000 / 7,000 | 0.0255 | 75.83% | 20 / 20 | 80 | 100/100 |
+| 1,000 | A | 1,100 / 1,000 | 100 | 0 | 1,180,000 / 310,000 | 1.0550 | 0.00% | 0 / 0 | 1,000 | 1,000/1,000 |
+| 1,000 | B | 500 / 400 | 100 | 600 | 580,000 / 130,000 | 0.4850 | 54.03% | 0 / 0 | 1,000 | 1,000/1,000 |
+| 1,000 | C | 300 / 200 | 100 | 600 | 300,000 / 70,000 | 0.2550 | 75.83% | 200 / 200 | 800 | 1,000/1,000 |
+| 10,000 | A | 11,000 / 10,000 | 1,000 | 0 | 11,800,000 / 3,100,000 | 10.5500 | 0.00% | 0 / 0 | 10,000 | 10,000/10,000 |
+| 10,000 | B | 5,000 / 4,000 | 1,000 | 6,000 | 5,800,000 / 1,300,000 | 4.8500 | 54.03% | 0 / 0 | 10,000 | 10,000/10,000 |
+| 10,000 | C | 3,000 / 2,000 | 1,000 | 6,000 | 3,000,000 / 700,000 | 2.5500 | 75.83% | 2,000 / 2,000 | 8,000 | 10,000/10,000 |
+
+All expected outcomes were correct and the script recorded zero unexpected workflow errors. Scenario B reduced mock attempts by 54.55% and simulated cost by 54.03% with the same success count as A. At 10,000 requests A to B saved a simulated USD 5.70. C's additional simulated USD 2.30 reduction came from refusing 2,000 otherwise serviceable cases. C avoided the same 6,000 deterministic calls as B. Actual external API expenditure for the run was USD 0.
+
+#### Measured software execution
+
+| Requests | Scenario | Mean workflow ms | p50 ms | p95 ms | p99 ms | Mean dispatch ms | Workflows/s |
+| ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | A | 4.739 | 2.791 | 9.906 | 11.106 | 0.070 | 210.9 |
+| 100 | B | 4.748 | 2.341 | 9.062 | 9.722 | 0.073 | 210.5 |
+| 100 | C | 4.145 | 2.371 | 9.143 | 9.653 | 0.072 | 241.1 |
+| 1,000 | A | 4.202 | 2.486 | 9.002 | 9.790 | 0.055 | 237.8 |
+| 1,000 | B | 4.095 | 2.335 | 8.928 | 9.701 | 0.066 | 244.1 |
+| 1,000 | C | 4.274 | 2.432 | 9.486 | 10.211 | 0.082 | 233.8 |
+| 10,000 | A | 4.385 | 2.625 | 9.319 | 10.706 | 0.060 | 227.9 |
+| 10,000 | B | 4.389 | 2.542 | 9.506 | 11.095 | 0.074 | 227.7 |
+| 10,000 | C | 4.115 | 2.318 | 9.041 | 9.594 | 0.071 | 242.8 |
+
+Timings cover local Python 3.12.13 software execution on an AMD Ryzen 5 7530U, including graph processing and mock dispatch. A includes the counterfactual dispatch when building the workflow latency sample. Graph construction is outside timing. Percentiles for the benchmark are exact nearest-rank values in the finite workload. Runtime metrics use bounded histograms for long-lived processes. Resource contention can affect the timing comparison across arms. The measured workflows/s describe the mock harness. Real Ollama throughput, GPU sizing and model quality require separate measurements. The optional live benchmark was skipped.
+
+### Capacity plan for 10,000 daily active users
+
+Assume five application requests per user per day, a 30-day month, 1,000 input and 300 output tokens per model call, and one call per inference-eligible request. This gives 50,000 application requests per day, 1.5 million per month and 0.579 average application requests/s. Assume 20% of daily demand arrives evenly in the busiest hour for 2.778 application requests/s, about 4.8× average. Assume inference eligibility stays constant across the day. Use hypothetical prices of USD 0.50 per million input tokens and USD 1.50 per million output tokens, or USD 0.00095 per inference. Short bursts within the peak hour require separate load tests.
+
+| Inference share | Model calls/s avg / peak | Monthly calls | Monthly input / output tokens | Hypothetical monthly USD | Avg prefill / decode tokens/s | Peak prefill / decode tokens/s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100% | 0.579 / 2.778 | 1,500,000 | 1.5B / 450M | 1,425.00 | 578.7 / 173.6 | 2,777.8 / 833.3 |
+| 50% | 0.289 / 1.389 | 750,000 | 750M / 225M | 712.50 | 289.4 / 86.8 | 1,388.9 / 416.7 |
+| 20% | 0.116 / 0.556 | 300,000 | 300M / 90M | 285.00 | 115.7 / 34.7 | 555.6 / 166.7 |
+| 10% | 0.058 / 0.278 | 150,000 | 150M / 45M | 142.50 | 57.9 / 17.4 | 277.8 / 83.3 |
+
+Model rates scale by the mean number of calls per inference workflow. At 20% inference and three equally sized calls, the estimate rises to 900,000 monthly calls, 900M input and 270M output tokens, USD 855/month, and peak requirements of roughly 1,667 prompt and 500 generated tokens/s. Multiple calls in series also add wall time. Growing conversation context or intermediate data can raise token consumption faster than call count.
+
+| Option | Where it fits | What to verify |
+| --- | --- | --- |
+| Local Ollama | Synthetic development and low-volume pilots after approvals. Loopback and local weights keep inference on the machine. | Real prompt and decode performance, concurrent VRAM or RAM use, warm and cold latency, queue bounds and overload responses. [Ollama concurrency and queues](https://docs.ollama.com/faq) |
+| Dedicated GPU servers | Fixed capacity for a predictable workload with private deployment and control over hardware. Can host either Ollama or a specialized server. | GPU memory for weights and KV cache, achieved utilization by hour, redundancy, operations and idle hardware cost. |
+| Self-hosted vLLM | Serving engine for supported models and GPUs when multiplexing requests can raise utilization. Continuous batching admits new sequences into the active batch as others finish. | Prompt and decode throughput together under load, queue wait, time to first token, inter-token latency, model compatibility and quality. [vLLM serving capabilities](https://docs.vllm.ai/en/latest/) |
+| Managed inference APIs | Variable capacity with less serving infrastructure, subject to vendor approval and integration. | Approved privacy terms and retention, residency, quotas, latency, outage behavior and actual billing by token class. |
+
+DAU measures distinct users per day. Concurrency depends on arrival rate and time in the system. At 2.778 app requests/s and a two-second mean residence time, the illustrative average in-flight count during that hour is about 5.6. That calculation gives a mean under stable conditions and excludes burst headroom. Future horizontal scaling would put stateless AI workers and independently scalable inference replicas behind health-aware load balancing. Bounded queues protect memory and delay. Backpressure sheds or defers excess work when queue depth or wait threatens deadlines. Distributed rate limiting can enforce provider-wide and account-level limits consistently across replicas using verified identity outside model inputs. Keep spare capacity for bursts and a replica failure. Size capacity from concurrent prefill and decode benchmarks at the desired p95 and p99, with GPU utilization, KV cache occupancy and rejection rates visible. Compare total operating spend, including idle capacity and failed calls, per successful request.
+
+### Interview answers
+
+1. **What reduced LLM costs?** Fixed policy responses bypass the provider. The dispatcher bounds output generation and each request's attempts and optional spend. In the 10,000-request mock trial, deterministic routing avoided 6,000 calls and reduced hypothetical API cost by 54.03% with all 10,000 workflows completing.
+2. **Why does local inference still cost money?** The external API bill is zero for this local setup. Electricity, hardware, hosting, maintenance and idle capacity still contribute to total cost.
+3. **What is token accounting?** It records what each attempt consumed by input and output, where those counts came from, and what cost can be estimated. Ollama supplies measured counts. The benchmark supplies simulated estimates. Missing counts remain unknown.
+4. **What is an inference budget?** It is an application-owned ceiling on attempts, tokens, time and optionally spend for one workflow. It gives retries and concurrent branches one shared limit and selects a controlled fallback when dispatch is refused.
+5. **How do concurrent reservations work?** Under one lock, check and hold each attempt's worst-case resource use before awaiting I/O. Other calls see those holds. Reconcile measured usage afterward and retain capacity when consumption is uncertain.
+6. **How does routing avoid calls?** Check urgent and restricted synthetic rules first, then exact normalized greetings and the allowlisted educational question. Only general conversation reaches the provider. Budget denials for legitimate general conversations count as fallbacks.
+7. **What is intelligent model routing?** A future application policy could choose among approved models using task complexity, measured quality, latency and cost. Sprint 3D routes between fixed responses and inference using a configured provider. Model selection by task remains a proposal.
+8. **Why do agent loops increase expenses?** Every iteration can resubmit policy, history and tool context, then generate more tokens. Retries may incur charges even on failure. This graph has fixed transitions and an optional single application-owned retry.
+9. **What is continuous batching?** A serving engine schedules new requests into a batch as existing generations finish, keeping more GPU capacity in use. Evaluate the resulting latency under a representative workload.
+10. **How would Sakhi AI scale to 10,000 users?** At the 20% inference case, start testing for about 556 prompt and 167 decode tokens/s at peak, plus burst and failover headroom. Scale stateless AI capacity and inference separately, and measure routing, queue and model latency through the full path.
+11. **How would you choose self-hosted versus managed?** Compare costs per successful request at measured utilization, including fixed capacity, staff time and failures. Require acceptable data handling and equivalent quality and latency before comparing price.
+12. **What are p50, p95 and p99?** They are the latencies at or below which about 50%, 95% and 99% of observations finish. p50 represents the median. The two higher percentiles show what slower requests encounter.
+13. **What is backpressure?** When capacity is full, bound the queue and signal overload while callers still have time to respond or retry safely. A growing queue increases wait and can consume the whole deadline.
+14. **How do you monitor cost per successful request?** Divide spend for the time window, including failed attempts, by successful outcomes in the same window. Report unknown-cost coverage and availability beside it. In the simulation, B cost USD 0.000485 per successful request. C cost USD 0.00031875 per successful request and produced 20% fallbacks.
+15. **How do you protect privacy, reliability and safety while reducing cost?** Put policy ahead of inference, preserve deterministic safety responses, use narrow and reviewed static content, cap work independently of the model, keep unknowns explicit and collect aggregate measurements without storing prompts. Qualified and joint review and broader safety evaluation are required before real-user use.
+
+### Verification and review
+
+Checks used the existing Python 3.12.13 environment at `/tmp/sakhi-sprint3c-venv`.
+
+| Command | Actual outcome |
+| --- | --- |
+| From `ai-service/`, `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | Baseline 224 passed. Final **262 passed** in 3.80 s, including the existing authorization, signed-only test app and replay tests. |
+| From the root, `python -m unittest discover -s contracts -v` | **2 passed**. |
+| From `ai-service/`, `python -m ruff check .` | Passed. |
+| From `ai-service/`, `python -m ruff format --check` on all changed Python files | Passed for all 11 files. The broad `python -m ruff format --check .` found existing differences in `LANGCHAIN_SPRINT_3B.md` and `tests/test_health.py`. |
+| From the root, `python -m pip --no-cache-dir check` | No broken requirements found. |
+| From the root, `git diff --check` and a trailing-whitespace and final-newline check for new files | Passed. |
+
+The request deadline governs admission and reply acceptance. Cancellation is cooperative, so a blocking or cancellation-resistant adapter can delay return, and cancelling the client does not prove the daemon stopped consuming compute. Unobserved usage stays unknown. Strict Ollama input and cumulative limits require verified preflight tokenization of the final model prompt. This slice also has no fleet-wide spend cap, request queue, production load test or external telemetry. The synthetic phrase rules cover the documented English fixtures and can miss paraphrases, other languages and obfuscation. They need qualified and joint review before clinical use.
+
+Ready for independent review of the AI-owned slice. Review adapter bounds and cancellation behavior, aggregate cost coverage, deterministic route precedence and the budget-denial trade-off with Developer 2 before any integration. The working tree is uncommitted. Hosted CI, live Ollama capacity, qualified review and signed network integration remain unverified. The benchmark used only synthetic in-process mocks and incurred zero external API charges.
+
+### Sprint 3D acceptance review · 2026-12-14
+
+Reviewed the AI-owned changes on `feature/ai-cost-aware` at parent `c974dce`. The local and remote-tracking `feature/ai-sprint-3a` refs still point to `c616c1c`. The acceptance changes are confined to the inference dispatcher, its regressions and this log.
+
+**Confirmed defect and fix.** The dispatcher validated the response envelope and reply text, but a metered adapter could still pass malformed token fields through the dataclass at runtime. Invalid fields could raise during settlement and skip attempt recording. A lookalike count could also affect the ledger. The dispatcher now treats each malformed dimension as unknown and retains its reservation while preserving any valid count in the other dimension. Adapter error outcomes are reduced to the fixed error or timeout values before they reach aggregate metrics. The existing Ollama wire adapter already validates raw counts. Six focused malformed-metadata cases reproduced the exception before the fix. Post-fix regressions also cover a negative lookalike count, concurrent monetary reservations at an exact Decimal boundary, and uncertain consumption after adapter timeouts.
+
+**Budget and privacy.** The lock covers reservation checks and updates, and each admitted attempt has one settlement path in `finally`. The monetary boundary test denies an overlapping request while the first reservation is in flight, admits a second request after measured settlement, and refuses a third at the exact spend limit. Timeout and cancellation tests verify that uncertain draws remain reserved and that late output cannot be returned. Measured counts from a late result can still be recorded. Structured output cannot set call limits, prices or cost, and a rejected reply still records usage. Metrics retain fixed histogram buckets and aggregate counters. Provider and model IDs, model text, inputs, account IDs, credentials and health records are absent from snapshots. The existing HTTP authorization and replay tests pass. The two-second HTTP inference ceiling, default mock provider and disabled signed network configuration were verified.
+
+**Local Ollama configuration.** An approved loopback probe exercised the installed `qwen2.5:1.5b` model through the metered LangChain pipeline and synthetic graph. The general route returned a schema-valid result on one attempt with **397 measured input tokens, 32 measured output tokens and USD 0 external API cost**. Configuring either a strict input budget or a strict cumulative budget produced `budget_exhausted` with zero dispatches. The HTTPX transport tests verify the adapter sends the selected cap as `num_predict`, including a cap below the adapter default, and records measured usage on truncated replies. Ollama's context window setting and post-response counts do not establish a verified preflight bound for the fully rendered input. The configuration below enforces a call ceiling, a generated-output cap and a cooperative execution deadline. Input and cumulative tokens are measured when available. [Ollama chat metadata](https://docs.ollama.com/api/chat) · [Ollama model parameters and templates](https://docs.ollama.com/modelfile)
+
+Run this standalone experiment from `ai-service/` with the existing model and trusted loopback daemon. The longer deadline applies to the local experiment.
+
+```python
+import asyncio
+from decimal import Decimal
+
+from app.graph_experiment import SyntheticChatWorkflow
+from app.inference import InferenceBudget
+from app.ollama import open_ollama_provider
+from app.provider_config import OllamaSettings
+from app.structured_experiment import StructuredChatExperiment
+
+
+async def main():
+    settings = OllamaSettings(
+        base_url="http://127.0.0.1:11434",
+        model="qwen2.5:1.5b",
+    )
+    budget = InferenceBudget(
+        max_calls=1,
+        max_duration_seconds=30,
+        max_output_tokens=256,
+        max_input_tokens=None,
+        max_total_tokens=None,
+        max_cost=Decimal(0),
+    )
+    async with open_ollama_provider(settings) as provider:
+        workflow = SyntheticChatWorkflow(
+            StructuredChatExperiment(prepare_json=provider.prepare_json),
+            budget=budget,
+        )
+        result = await workflow.ainvoke("Reply with the word ready.")
+        print(result["route"], result.get("failure"), workflow.metrics.snapshot())
+
+
+asyncio.run(main())
+```
+
+**Benchmark and capacity.** Both acceptance benchmark runs used the original seeded case mix and fresh processes. All nine rows reproduced the same usage, costs and workflow outcomes before and after the fix. At 10,000 requests, A, B and C attempted 11,000, 5,000 and 3,000 calls and completed 10,000, 4,000 and 2,000 calls respectively. A and B each completed all 10,000 workflows. B reproduced the **54.03% reduction** in simulated charges, from USD 10.55 to USD 4.85. C fell back on 2,000 workflows and avoided the same 6,000 deterministic calls as B. The inference metrics distinguish a completed call from an attempt and the benchmark tallies workflow outcomes separately. Wall-clock figures describe the serial mock harness. The capacity review independently recomputed all four workload rows. At 20% inference, the stated traffic and prices give 300,000 monthly calls, USD 285/month and peak demand of about 556 input and 167 generated tokens/s. The two benchmark runs and one local smoke used zero external API spend.
+
+| Acceptance command | Actual result |
+| --- | --- |
+| From `ai-service/`, `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **262 passed** before the fix. **274 passed** after the fix in 3.10 s. |
+| From `ai-service/`, `python -m pytest -q tests/test_inference.py --tb=short` | **50 passed**. |
+| From the root, `python -m unittest discover -s contracts -v` | **2 passed**. |
+| From `ai-service/`, `python -m ruff check .` and `python -m ruff format --check` for the 11 changed Python files | Passed. Broad `ruff format --check .` still reports the pre-existing differences in `ai-service/LANGCHAIN_SPRINT_3B.md` and `ai-service/tests/test_health.py`. Both files match `HEAD`. |
+| From the root, `python -m pip --no-cache-dir check` and `git diff --check` | Passed. |
+
+Ready for a local commit of the AI-owned Sprint 3D slice. Cancellation remains cooperative, and the live probe verifies compatibility for one synthetic request. Production capacity, signed network traffic and clinical review remain outside this acceptance.
+
+## Sprints 3C and 3D final integration · 2026-12-15
+
+GitHub reports PR #7 merged to `develop` as `96d0ee7` and PR #9 merged as `b0183ac`. The remote `develop` SHA matched local `origin/develop` and was the merge base of `feature/ai-cost-aware` at `48f8ece`. The tip's second parent is `b0183ac`. The branch-only history comprised the LangGraph commit `c974dce`, the inference commit `193e53f`, and the two existing integration merges `d9dd96a` and `48f8ece`. Both merges reproduced without resolution changes. `git diff origin/develop...HEAD` contained 14 AI files and this log. The platform, shared contracts, Compose configuration, CI, delegation verifier and chat request schema matched `develop`. Review of the text-only changes and a targeted scan found no credentials or model weights. Test data was synthetic. [PR #7](https://github.com/sg-1-5/Sakhi-Ai/pull/7) · [PR #9](https://github.com/sg-1-5/Sakhi-Ai/pull/9)
+
+### Workflow and budget verification
+
+- The typed graph uses conditional edges for input routing and output acceptance. Urgent handling precedes restricted requests, greetings and allowlisted education. These four routes bypass the provider. General conversation goes through strict structured-output parsing and a separate text policy check. Invalid output, provider failure, timeout and budget denial produce fixed fallback text. The graph is acyclic with a six-super-step cap and supports at most one optional provider-error retry within the same inference session. Tests verify cancellation propagation and rejection of late results.
+- The provider-neutral dispatcher tracks measured, estimated and unknown token counts and prices usage with Decimal. It reserves capacity under a lock before provider I/O and settles each admitted attempt once in `finally`. Tests verify concurrent reservations, failed and cancelled attempts, malformed metadata, and denials at budget boundaries. Unknown consumption retains the corresponding reservation. Aggregate counters and fixed latency buckets omit prompt, identity, provider and model labels. The graph and structured pipeline disable external tracing.
+- The Ollama transport tests verify permissive call and output limits, measured token metadata and truncated-reply accounting. Strict input-token and cumulative-token budgets fail closed before transport dispatch until an adapter has a verified preflight bound for the fully rendered input. The earlier live synthetic Ollama check is recorded above. This integration run used mock transports for provider verification.
+
+### Consent compatibility
+
+The backend derives the account from its verified session. A write requires Origin and CSRF checks, a strict affirmative boolean for a grant, and the server-owned current version for the scope. The three approved scopes currently use `v1`. A missing event, stale version or current withdrawal denies use. An idempotent grant replay returns its historical receipt. The latest effective revision controls authorization.
+
+- Future historical health-record retrieval must go through canonical backend APIs. The backend must authorize the verified account and scope and check applicable current consent before access, retries or replay. A `history_retention` grant covers its approved retention purpose. Using records in AI inference requires joint approval for that purpose.
+- Conversation lookup requires account and thread authorization. Persisting transcripts or checkpoints requires current history-retention consent. Semantic storage and recall require current `semantic_memory` consent and the confirmation rules in the memory design. Withdrawal blocks new reads, writes and queued work covered by the withdrawn consent. Cleanup of retained derivatives follows the future approved purge policy. [Memory design](MEMORY_DESIGN.md)
+- External inference requires a separately approved processing purpose and provider data-handling terms before backend-authorized disclosure. The existing scopes supply no such permission. Recheck current consent before disclosure and on retries. The experiment has no identity, persistence, history retrieval, memory or tools. It is separate from the HTTP route. The packaged app has no delegation verifier configured and rejects chat before parsing the body. Synthetic signed tests exercise the isolated verifier, replay prevention and rejection of supplied identities.
+
+### Independent checks
+
+Local tests used Python 3.12.13 and existing AI and backend test environments. The database suite used a fresh loopback PostgreSQL 16.16 container and the repository's `infrastructure/postgres/bootstrap_ci_roles.py`. Both database roles lacked superuser, role-creation, database-creation and row-security bypass privileges. The Compose project used a separate volume, loopback ports and synthetic test credentials supplied from a temporary file.
+
+| Command | Actual result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **274 passed** in 4.36 s. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| Backend `python -m pytest -q -ra -o faulthandler_timeout=15` with restricted migration and runtime roles | **40 passed** in 9.57 s, zero skips. |
+| `python -m ruff check .` in both services, and `python -m ruff format --check` on the branch's changed Python files | Both lint checks passed. All 13 changed Python files were already formatted. |
+| `python -m pip --no-cache-dir check` in both service test environments | No broken requirements in either environment. |
+| `docker compose --profile migrations config --quiet` and `docker compose --profile migrations build` with an isolated project and synthetic environment | Configuration passed. AI, backend, migration and frontend images built with the normal Docker cache. |
+| `docker compose up --no-build --wait --wait-timeout 120 postgres backend ai-service frontend`, then `docker compose --profile migrations run --no-deps --rm backend-migrate` | All services became healthy, and Alembic reached `20261212_04`. HTTP smoke passed for both health endpoints, the frontend, and synthetic registration, login, consent policy validation, grant, withdrawal and historical replay. In the AI image the default was mock, the inference deadline was two seconds, the verifier was unset, and unsigned and invalid-delegation chat returned `401`. The isolated containers, network and database volume were removed afterward. |
+| Root `git diff --check` and `git diff --check origin/develop...HEAD` | Passed. |
+
+### Benchmark reproduction
+
+Ran `python -W error::DeprecationWarning benchmark_inference.py` from `ai-service/` with tracing flags and tracing credentials unset. All nine rows matched prior acceptance for every field except measured timings. At 10,000 requests per scenario, all routes and expected outcomes matched, with zero unexpected workflow errors.
+
+| Scenario | Model attempts | Successful workflows | Fallbacks | Simulated USD | Reduction vs baseline | Mock workflows/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 11,000 | 10,000 | 0 | 10.55 | 0.00% | 240.8 |
+| Deterministic routing | 5,000 | 10,000 | 0 | 4.85 | 54.03% | 245.3 |
+| Strict budget | 3,000 | 8,000 | 2,000 | 2.55 | 75.83% | 244.7 |
+
+Routing avoided 6,000 attempts and saved USD 5.70 at hypothetical prices with all workflows succeeding. Strict budgeting reduced the estimate by an additional USD 2.30 and returned 2,000 expected fallbacks. Actual external API expenditure was USD 0. Throughput measures serial mock execution on the verification host.
+
+The branch is ready for a pull request targeting `develop`, pending joint review and hosted CI. The final integration added only this log entry. The synthetic phrase rules still require qualified review before real-user use. Cancellation remains cooperative, and the ledger and metrics are process-local. Live performance, capacity and signed network integration remain outside this verification.
