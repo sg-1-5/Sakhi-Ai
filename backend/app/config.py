@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     auth_password_max_concurrency: PositiveInt = 4
     auth_rate_limit_requests: PositiveInt = 10
     auth_rate_limit_window_seconds: PositiveInt = 60
+    consent_lock_timeout_seconds: PositiveInt = 5
     auth_allowed_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
     environment: str = "development"
 

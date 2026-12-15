@@ -4,7 +4,8 @@ import os
 import anyio
 import anyio.lowlevel
 import pytest
-from fastapi import Response
+from fastapi import HTTPException, Request, Response
+from pydantic import ValidationError
 
 from app.auth import (
     csrf_for_session,
@@ -17,7 +18,10 @@ from app.auth import (
     verify_password,
 )
 from app.config import Settings, SettingsConfigurationError, get_settings
+from app.consents import is_current_consent_policy
+from app.main import application_error
 from app.models import Account
+from app.routes_consents import ConsentChange
 
 
 def settings() -> Settings:
@@ -155,3 +159,22 @@ def test_invalid_server_configuration_does_not_include_secret(monkeypatch) -> No
         get_settings.cache_clear()
         os.environ.pop("DATABASE_URL", None)
         os.environ.pop("AUTH_SECRET_KEY", None)
+
+
+@pytest.mark.parametrize("value", ["true", "false", 0, 1])
+def test_consent_granted_requires_a_json_boolean(value: object) -> None:
+    with pytest.raises(ValidationError):
+        ConsentChange.model_validate(
+            {"scope": "semantic_memory", "granted": value, "policy_version": "v1"}
+        )
+
+
+def test_consent_policy_versions_are_server_owned() -> None:
+    assert is_current_consent_policy("semantic_memory", "v1")
+    assert not is_current_consent_policy("semantic_memory", "unrecognized")
+
+
+def test_application_errors_are_not_cached() -> None:
+    request = Request({"type": "http", "headers": []})
+    response = asyncio.run(application_error(request, HTTPException(status_code=409)))
+    assert response.headers["cache-control"] == "no-store"

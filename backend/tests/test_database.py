@@ -1,5 +1,6 @@
 import asyncio
 import os
+import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,9 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
+from app.auth import reset_auth_rate_limits
 from app.config import Settings, get_settings
+from app.consents import has_affirmative_consent
 from app.database import get_db
 from app.main import app
 from app.models import Account, ConsentEvent, IdempotencyRecord, Period, Profile
@@ -23,6 +26,13 @@ MIGRATION_URL = os.environ.get("TEST_DATABASE_MIGRATION_URL")
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 RUNTIME_ROLE = os.environ.get("TEST_DATABASE_RUNTIME_ROLE")
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+@pytest.fixture(autouse=True)
+def reset_public_auth_rate_limits() -> None:
+    reset_auth_rate_limits()
+    yield
+    reset_auth_rate_limits()
 
 
 def alembic_config() -> Config:
@@ -281,7 +291,7 @@ def test_auth_registration_idempotency_and_conflicts(session: Session) -> None:
         finally:
             request_session.close()
 
-    async def exercise() -> tuple[object, object, object, object]:
+    async def exercise() -> tuple[object, object, object, object, object]:
         app.dependency_overrides[get_db] = request_db
         app.dependency_overrides[get_settings] = lambda: settings
         try:
@@ -401,7 +411,7 @@ def test_login_session_csrf_expiry_and_logout(session: Session) -> None:
         finally:
             request_session.close()
 
-    async def exercise() -> tuple[object, object, object, object, object, object, object, object]:
+    async def exercise() -> tuple[object, object, object, object, object, object, object, object, object]:
         app.dependency_overrides[get_db] = request_db
         app.dependency_overrides[get_settings] = lambda: settings
         try:
@@ -493,3 +503,411 @@ def test_expired_and_cross_session_csrf_tokens_do_not_authorize(session: Session
     assert first_login.status_code == 200
     assert cross_session.status_code == 403
     assert expired.status_code == 401
+
+
+def test_consent_effective_state_replay_and_history(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"consent-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object, object, object, object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                origin = "http://127.0.0.1:3000"
+                body = {"email": email, "password": "synthetic-password-2030"}
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": origin, "Idempotency-Key": f"consent-register-{unique}"},
+                    json=body,
+                )
+                login = await client.post("/api/v1/auth/login", headers={"Origin": origin}, json=body)
+                csrf = login.json()["csrf_token"]
+                base_headers = {"Origin": origin, "X-CSRF-Token": csrf}
+                default = await client.get("/api/v1/consents")
+                grant = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-grant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                replay = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-grant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                withdraw = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-withdraw-{unique}"},
+                    json={"scope": "semantic_memory", "granted": False, "policy_version": "v1"},
+                )
+                regrant = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-regrant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                effective = await client.get("/api/v1/consents")
+                old_replay = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-grant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                different_scope = await client.put(
+                    "/api/v1/consents",
+                    headers={**base_headers, "Idempotency-Key": f"consent-grant-{unique}"},
+                    json={"scope": "reminders", "granted": True, "policy_version": "v1"},
+                )
+                after_old_replay = await client.get("/api/v1/consents")
+                return default, grant, replay, withdraw, regrant, effective, old_replay, different_scope, after_old_replay
+        finally:
+            app.dependency_overrides.clear()
+
+    default, grant, replay, withdraw, regrant, effective, old_replay, different_scope, after_old_replay = asyncio.run(exercise())
+    assert default.status_code == 200 and default.json() == []
+    assert grant.status_code == replay.status_code == withdraw.status_code == regrant.status_code == 200
+    assert grant.json() == replay.json()
+    assert [grant.json()["revision"], withdraw.json()["revision"], regrant.json()["revision"]] == [1, 2, 3]
+    assert effective.headers["cache-control"] == "no-store"
+    assert effective.json() == [regrant.json()]
+    assert old_replay.status_code == 200 and old_replay.json() == grant.json()
+    assert different_scope.status_code == 409
+    assert after_old_replay.json() == [regrant.json()]
+    account = session.scalar(select(Account).where(Account.email == email))
+    assert account is not None
+    events = session.scalars(
+        select(ConsentEvent).where(ConsentEvent.account_id == account.id).order_by(ConsentEvent.revision)
+    ).all()
+    assert [event.granted for event in events] == [True, False, True]
+    assert has_affirmative_consent(session, account.id, "semantic_memory")
+    assert not has_affirmative_consent(session, account.id, "reminders")
+
+
+def test_consent_rejects_bad_csrf_origin_and_cross_account_read(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            origin = "http://127.0.0.1:3000"
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as first, AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as second:
+                unauthenticated = await first.get("/api/v1/consents")
+                first_body = {"email": f"consent-a-{unique}@example.test", "password": "synthetic-password-2030"}
+                second_body = {"email": f"consent-b-{unique}@example.test", "password": "synthetic-password-2030"}
+                await first.post("/api/v1/auth/register", headers={"Origin": origin, "Idempotency-Key": f"consent-a-{unique}"}, json=first_body)
+                await second.post("/api/v1/auth/register", headers={"Origin": origin, "Idempotency-Key": f"consent-b-{unique}"}, json=second_body)
+                first_login = await first.post("/api/v1/auth/login", headers={"Origin": origin}, json=first_body)
+                await second.post("/api/v1/auth/login", headers={"Origin": origin}, json=second_body)
+                missing_csrf = await first.put(
+                    "/api/v1/consents",
+                    headers={"Origin": origin, "Idempotency-Key": f"consent-no-csrf-{unique}"},
+                    json={"scope": "reminders", "granted": True, "policy_version": "v1"},
+                )
+                bad_origin = await first.put(
+                    "/api/v1/consents",
+                    headers={"Origin": "https://evil.example", "X-CSRF-Token": first_login.json()["csrf_token"], "Idempotency-Key": f"consent-origin-{unique}"},
+                    json={"scope": "reminders", "granted": True, "policy_version": "v1"},
+                )
+                isolated = await second.get("/api/v1/consents")
+                return first_login, unauthenticated, missing_csrf, bad_origin, isolated
+        finally:
+            app.dependency_overrides.clear()
+
+    first_login, unauthenticated, missing_csrf, bad_origin, isolated = asyncio.run(exercise())
+    assert first_login.status_code == 200
+    assert unauthenticated.status_code == 401
+    assert missing_csrf.status_code == bad_origin.status_code == 403
+    assert isolated.status_code == 200 and isolated.json() == []
+    assert all(
+        response.headers["cache-control"] == "no-store"
+        for response in (unauthenticated, missing_csrf, bad_origin, isolated)
+    )
+
+
+def test_concurrent_consent_updates_are_serialized_per_scope(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    email = f"consent-race-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                origin = "http://127.0.0.1:3000"
+                body = {"email": email, "password": "synthetic-password-2030"}
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": origin, "Idempotency-Key": f"consent-race-register-{unique}"},
+                    json=body,
+                )
+                login = await client.post("/api/v1/auth/login", headers={"Origin": origin}, json=body)
+                headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+
+                async def change(granted: bool, key_suffix: str):
+                    return await client.put(
+                        "/api/v1/consents",
+                        headers={**headers, "Idempotency-Key": f"consent-race-{key_suffix}-{unique}"},
+                        json={"scope": "history_retention", "granted": granted, "policy_version": "v1"},
+                    )
+
+                return list(await asyncio.gather(change(True, "a"), change(False, "b")))
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert [response.status_code for response in responses] == [200, 200]
+    assert sorted(response.json()["revision"] for response in responses) == [1, 2]
+    account = session.scalar(select(Account).where(Account.email == email))
+    assert account is not None
+    assert session.scalar(
+        select(ConsentEvent.revision)
+        .where(ConsentEvent.account_id == account.id, ConsentEvent.scope == "history_retention")
+        .order_by(ConsentEvent.revision.desc())
+    ) == 2
+
+
+def test_concurrent_cross_scope_idempotency_conflict_is_sanitized(
+    session: Session,
+) -> None:
+    unique = uuid.uuid4().hex
+    email = f"consent-key-race-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                origin = "http://127.0.0.1:3000"
+                body = {"email": email, "password": "synthetic-password-2030"}
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        "Origin": origin,
+                        "Idempotency-Key": f"consent-key-race-register-{unique}",
+                    },
+                    json=body,
+                )
+                login = await client.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=body
+                )
+                headers = {
+                    "Origin": origin,
+                    "X-CSRF-Token": login.json()["csrf_token"],
+                    "Idempotency-Key": f"consent-key-race-{unique}",
+                }
+
+                async def change(scope: str):
+                    return await client.put(
+                        "/api/v1/consents",
+                        headers=headers,
+                        json={"scope": scope, "granted": True, "policy_version": "v1"},
+                    )
+
+                return list(
+                    await asyncio.gather(
+                        change("reminders"), change("semantic_memory")
+                    )
+                )
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    conflict = next(response for response in responses if response.status_code == 409)
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
+    assert conflict.headers["cache-control"] == "no-store"
+    account = session.scalar(select(Account).where(Account.email == email))
+    assert account is not None
+    events = session.scalars(
+        select(ConsentEvent).where(ConsentEvent.account_id == account.id)
+    ).all()
+    assert len(events) == 1
+
+
+def test_consent_policy_validation_withdrawal_and_historical_replay(session: Session) -> None:
+    """A stale grant never becomes current again, including through an old receipt."""
+    unique = uuid.uuid4().hex
+    email = f"consent-policy-{unique}@example.test"
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, object, object, object, object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                origin = "http://127.0.0.1:3000"
+                body = {"email": email, "password": "synthetic-password-2030"}
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={"Origin": origin, "Idempotency-Key": f"consent-policy-register-{unique}"},
+                    json=body,
+                )
+                login = await client.post("/api/v1/auth/login", headers={"Origin": origin}, json=body)
+                headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+                grant = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"consent-policy-grant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                outdated = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"consent-policy-outdated-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v0"},
+                )
+                withdraw = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"consent-policy-withdraw-{unique}"},
+                    json={"scope": "semantic_memory", "granted": False, "policy_version": "v1"},
+                )
+                replay = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"consent-policy-grant-{unique}"},
+                    json={"scope": "semantic_memory", "granted": True, "policy_version": "v1"},
+                )
+                effective = await client.get("/api/v1/consents")
+                return grant, outdated, withdraw, replay, effective
+        finally:
+            app.dependency_overrides.clear()
+
+    grant, outdated, withdraw, replay, effective = asyncio.run(exercise())
+    assert grant.status_code == withdraw.status_code == replay.status_code == 200
+    assert outdated.status_code == 422
+    assert outdated.json()["error"]["code"] == "unsupported_policy_version"
+    assert all(response.headers["cache-control"] == "no-store" for response in (grant, outdated, withdraw, replay, effective))
+    assert replay.json() == grant.json()
+    assert effective.json() == [withdraw.json()]
+    account = session.scalar(select(Account).where(Account.email == email))
+    assert account is not None
+    session.add(ConsentEvent(account_id=account.id, scope="reminders", granted=True, policy_version="v0", revision=1))
+    session.commit()
+    assert not has_affirmative_consent(session, account.id, "semantic_memory")
+    assert not has_affirmative_consent(session, account.id, "reminders")
+
+
+def test_consent_lock_timeout_rolls_back_and_recovers_connection_pool(session: Session) -> None:
+    """A lock held by another PostgreSQL connection yields a bounded, retryable response."""
+    unique = uuid.uuid4().hex
+    email = f"consent-lock-{unique}@example.test"
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        consent_lock_timeout_seconds=1,
+    )
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def register_and_login() -> tuple[AsyncClient, dict[str, str], uuid.UUID]:
+        client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+        origin = "http://127.0.0.1:3000"
+        body = {"email": email, "password": "synthetic-password-2030"}
+        await client.post(
+            "/api/v1/auth/register",
+            headers={"Origin": origin, "Idempotency-Key": f"consent-lock-register-{unique}"},
+            json=body,
+        )
+        login = await client.post("/api/v1/auth/login", headers={"Origin": origin}, json=body)
+        account = session.scalar(select(Account).where(Account.email == email))
+        assert account is not None
+        return client, {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}, account.id
+
+    app.dependency_overrides[get_db] = request_db
+    app.dependency_overrides[get_settings] = lambda: settings
+    lock_session = Session(session.get_bind())
+    try:
+        client, headers, account_id = asyncio.run(register_and_login())
+        lock_session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"sakhi-consent-v1:{account_id}:history_retention"},
+        )
+        start = time.monotonic()
+        timed_out = asyncio.run(
+            client.put(
+                "/api/v1/consents",
+                headers={**headers, "Idempotency-Key": f"consent-lock-change-{unique}"},
+                json={"scope": "history_retention", "granted": True, "policy_version": "v1"},
+            )
+        )
+        elapsed = time.monotonic() - start
+        assert timed_out.status_code == 503
+        assert timed_out.json()["error"]["code"] == "consent_unavailable"
+        assert timed_out.headers["retry-after"] == "1"
+        assert timed_out.headers["cache-control"] == "no-store"
+        assert 0.75 <= elapsed < 3
+        assert session.scalar(select(ConsentEvent.id).where(ConsentEvent.account_id == account_id)) is None
+        assert session.scalar(
+            select(IdempotencyRecord.id).where(IdempotencyRecord.account_id == account_id)
+        ) is not None  # The registration receipt exists; the timed-out consent receipt must not.
+        assert session.scalar(
+            select(IdempotencyRecord.id).where(
+                IdempotencyRecord.account_id == account_id,
+                IdempotencyRecord.operation == "consents.set",
+            )
+        ) is None
+        lock_session.rollback()
+        retry = asyncio.run(
+            client.put(
+                "/api/v1/consents",
+                headers={**headers, "Idempotency-Key": f"consent-lock-change-{unique}"},
+                json={"scope": "history_retention", "granted": True, "policy_version": "v1"},
+            )
+        )
+        assert retry.status_code == 200
+        assert session.scalar(select(ConsentEvent.revision).where(ConsentEvent.account_id == account_id)) == 1
+        asyncio.run(client.aclose())
+    finally:
+        lock_session.rollback()
+        lock_session.close()
+        app.dependency_overrides.clear()
