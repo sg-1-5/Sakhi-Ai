@@ -326,3 +326,19 @@ Verified the uncommitted consent review corrections in an isolated detached work
 | Compose validation and isolated full-stack smoke | Passed. A distinct Compose project on alternate loopback ports made PostgreSQL, backend, AI service, and frontend healthy; both API health endpoints returned their expected identities and the frontend title check passed. Its exact containers, network, and newly created volume were removed. |
 
 The review fixes are ready for a local commit. Before final PR approval, merge or rebase the consent branch onto current `origin/develop` `96d0ee7` and repeat the integration checks; that integration step is intentionally not performed here. The formal owner and lifecycle for current consent-policy versions remains a joint platform/privacy decision.
+
+## Consent PR #9 integration finalization — 2026-12-15
+
+Committed the nine verified consent/platform files as `3936d9f` (`Fix consent policy validation, strict inputs and bounded advisory locks`), then merged the current `origin/develop` `96d0ee7` into `feature/platform-consent` without conflicts. The merge preserved the AI Sprint 3A implementation unchanged; no AI-owned file was edited by the platform work.
+
+The final branch diff against `origin/develop` contains only the consent implementation and review hardening, their backend tests, platform configuration/documentation, and the already-reviewed authentication rate-limit correction carried by the consent branch. The OpenAPI `setConsent` operation explicitly allows `503`; `Retry-After` is an additive standard response header and is contract-compatible. Current-version withdrawal remains available after a policy upgrade; old affirmative events deny authorization, and historical receipts do not establish current consent.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete restricted-role PostgreSQL backend suite | **40 passed, 0 failed, 0 skipped** in **15.81 s**. |
+| Complete merged AI regression suite | **191 passed** in **4.59 s**. |
+| Shared contract tests | **2 passed** in **0.029 s**. |
+| Backend and AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Compose validation and final isolated full-stack smoke | Passed. A unique Compose project on alternate loopback ports made PostgreSQL, backend, AI service, and frontend healthy; both API health endpoints and the frontend title check passed. |
+
+The smoke project uses only a newly created volume and will be removed after verification. The formal owner and lifecycle of consent-policy versions are still awaiting explicit joint platform/privacy approval, so `docs/DECISIONS.md` was intentionally not changed.
