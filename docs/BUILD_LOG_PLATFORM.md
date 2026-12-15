@@ -290,3 +290,39 @@ Two integration defects were found and corrected. Concurrent consent requests fo
 | Compose configuration and isolated full-stack smoke | Passed. A uniquely named Compose project on alternate loopback ports built all images; PostgreSQL, backend, AI service, and frontend were healthy; both health endpoints and the frontend title check passed. Test containers and network were removed without touching development resources. |
 
 Remaining deployment limitations are unchanged: the authentication rate limiter is process-local, and consent enforcement for future AI delegation requires joint platform/AI approval of an approved purpose, signing boundary, durable replay store, and processing/retention policy. No public consent-history endpoint was added because the shared contract does not define one.
+
+## Consent PR review corrections — 2026-12-15
+
+Addressed the required consent review corrections on `feature/platform-consent` without modifying shared contracts or AI-owned code.
+
+- Server-owned current policy versions are now defined per approved scope. The consent route rejects an unsupported supplied version with sanitized `422`, and `has_affirmative_consent()` fails closed for historical grants that no longer match the current version.
+- `granted` now uses Pydantic `StrictBool`; JSON strings and numbers cannot become affirmative consent through coercion.
+- Advisory locking sets a transaction-local PostgreSQL `lock_timeout` from `CONSENT_LOCK_TIMEOUT_SECONDS` (default five seconds). A timed-out lock rolls back and returns sanitized retryable `503 consent_unavailable` with `Retry-After: 1`.
+- Common backend error envelopes now set `Cache-Control: no-store`, which covers consent authentication, validation, and conflict failures as well as successful consent responses.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Restricted-role PostgreSQL backend suite | **32 passed, 0 failed, 0 skipped** in **24.20 s**. |
+| Focused host primitive/health suite | **16 passed** in **6.85 s**, including strict consent boolean, current-policy, and no-store regressions. |
+| Backend Ruff | Passed. |
+
+## Consent PR #9 final verification — 2026-12-15
+
+Verified the uncommitted consent review corrections in an isolated detached worktree using a newly created disposable PostgreSQL 16 container on a loopback-only alternate port. The test database used synthetic migration and restricted runtime roles; no development database, development volume, shared contract, or AI-owned source file was changed.
+
+- The OpenAPI `setConsent` operation requires the current policy version and explicitly permits `503`; its fixtures and examples use `v1`. The implemented server-owned mapping is therefore `v1` for the three existing approved scopes. There is **no separate policy decision record that formally approves `v1`** in the repository, so joint platform/privacy approval must name that mapping (and its change process) before a production policy change.
+- A current `v1` grant succeeds. A supplied `v0` version is rejected with sanitized `422 unsupported_policy_version`; persisted old-version affirmative events fail closed in `has_affirmative_consent()`. Withdrawal remains available using the current version, and an old idempotent grant replay returns only its historical receipt without appending an event or restoring the withdrawn effective state.
+- A separate runtime connection held the exact transaction advisory lock while an authenticated competing request waited for the configured one-second test deadline. It returned `503 consent_unavailable`, `Retry-After: 1`, and `Cache-Control: no-store` after about one second. No consent event or `consents.set` idempotency record was committed. Releasing the lock allowed the same retry to succeed at revision 1, demonstrating transaction rollback and request-session/pool recovery.
+- `503` and `Retry-After` are contract-compatible: OpenAPI defines `503` for `setConsent`, and it does not prohibit additional response headers. `Cache-Control: no-store` was verified on success, malformed/unsupported-version validation, unauthenticated access, CSRF and Origin denial, idempotency conflict, and lock-timeout responses.
+- Compose now passes the documented `CONSENT_LOCK_TIMEOUT_SECONDS` setting to the backend (default `5`), so deployments can configure the bounded lock deadline rather than being limited to the code default.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused policy/replay and separate-connection advisory-lock regressions | **2 passed** in **9.65 s**. |
+| Complete restricted-role PostgreSQL backend suite | **40 passed, 0 failed, 0 skipped** in **22.62 s**. |
+| Shared contract tests | **2 passed** in **0.032 s**. |
+| Backend and consent-branch AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Latest merged AI suite at `origin/develop` `96d0ee7` | **191 passed** in **3.47 s**; Ruff passed in an isolated temporary worktree. The consent branch's older merged AI checkout has **34 passed** tests. |
+| Compose validation and isolated full-stack smoke | Passed. A distinct Compose project on alternate loopback ports made PostgreSQL, backend, AI service, and frontend healthy; both API health endpoints returned their expected identities and the frontend title check passed. Its exact containers, network, and newly created volume were removed. |
+
+The review fixes are ready for a local commit. Before final PR approval, merge or rebase the consent branch onto current `origin/develop` `96d0ee7` and repeat the integration checks; that integration step is intentionally not performed here. The formal owner and lifecycle for current consent-policy versions remains a joint platform/privacy decision.
