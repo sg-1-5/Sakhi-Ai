@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -18,12 +18,42 @@ class PeriodConflict(ValueError):
     """A period operation conflicts with state or database integrity rules."""
 
 
-def period_fingerprint(operation: str, payload: dict[str, Any], settings: Settings) -> str:
+class PeriodLockUnavailable(RuntimeError):
+    """The operation key could not acquire its bounded transaction lock."""
+
+
+def lock_period_operation(
+    session: Session,
+    account_id: UUID,
+    operation: str,
+    idempotency_key: str,
+    timeout_seconds: int,
+) -> None:
+    key = f"sakhi-period-v1:{account_id}:{operation}:{idempotency_key}"
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": f"{timeout_seconds * 1000}ms"},
+    )
+    try:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": key},
+        )
+    except Exception as error:
+        raise PeriodLockUnavailable from error
+
+
+def period_fingerprint(
+    operation: str, payload: dict[str, Any], settings: Settings
+) -> str:
     """Create a keyed comparison value without retaining request bodies."""
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return hmac.new(
         settings.auth_secret_key.encode("utf-8"),
-        b"sakhi-period-v1\x00" + operation.encode("utf-8") + b"\x00" + encoded.encode("utf-8"),
+        b"sakhi-period-v1\x00"
+        + operation.encode("utf-8")
+        + b"\x00"
+        + encoded.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
 
@@ -44,7 +74,11 @@ def period_response_body(period: Period) -> dict[str, Any]:
 
 
 def replay_period_operation(
-    session: Session, account_id: UUID, operation: str, idempotency_key: str, fingerprint: str
+    session: Session,
+    account_id: UUID,
+    operation: str,
+    idempotency_key: str,
+    fingerprint: str,
 ) -> IdempotencyRecord | None:
     record = session.scalar(
         select(IdempotencyRecord).where(
@@ -81,7 +115,9 @@ def store_period_replay(
     )
 
 
-def start_period(session: Session, account_id: UUID, start_date: date, timezone: str) -> Period:
+def start_period(
+    session: Session, account_id: UUID, start_date: date, timezone: str
+) -> Period:
     period = Period(
         account_id=account_id,
         start_date=start_date,
@@ -93,7 +129,9 @@ def start_period(session: Session, account_id: UUID, start_date: date, timezone:
     return period
 
 
-def owned_period_for_update(session: Session, account_id: UUID, period_id: UUID) -> Period:
+def owned_period_for_update(
+    session: Session, account_id: UUID, period_id: UUID
+) -> Period:
     period = session.scalar(
         select(Period)
         .where(Period.id == period_id, Period.account_id == account_id)

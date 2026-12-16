@@ -376,3 +376,42 @@ Resolved the `feature/platform-period-tracking` integration merge with current `
 | Backend Ruff and staged `git diff --check` | Passed. |
 
 | Isolated authenticated period smoke | Passed against the disposable Compose backend: registration **201/201**, login **200/200**, period creation **201**, idempotent replay **201**, overlap rejection **409**, completion **200**, correction **200**, cross-account correction **404**, and deletion **204**. The backend health check returned **200**. |
+
+## Period tracking review-fix regression verification — 2026-12-16
+
+Ran only the requested backend regression phase against a new disposable PostgreSQL 16 database on a loopback-only port, using synthetic migration and restricted runtime roles. Existing development databases, volumes, AI-owned code, contracts, and Compose services were not used or changed.
+
+- Added controlled-concurrency regressions for identical period start, end, correction, and deletion requests. Each pair receives the original durable success receipt; changed payloads using the same key return `409`, deletion receipts remain replayable, and competing distinct correction keys yield one success and one stale-revision `409`.
+- Added a separate-connection advisory-lock regression. A held operation-key lock returns `503 period_unavailable` after the configured one-second deadline with `Retry-After: 1` and `Cache-Control: no-store`; no period or operation receipt is committed. Releasing the transaction lock permits a successful retry, demonstrating rollback and request-connection recovery.
+- Added strict input and temporal regressions. Numeric and boolean dates, numeric timestamp strings, date-time strings, invalid calendar dates, invalid IANA zones, future observations, and boolean/string/floating revisions return `422` without a successful mutation or idempotency receipt. A frozen-clock test confirms that the trusted clock is interpreted in the applicable IANA record timezone around a calendar-day boundary.
+- The Windows-host regression used Python `zoneinfo` successfully, and an existing backend Docker image resolved `Asia/Kolkata`, `Pacific/Kiritimati`, and `America/Los_Angeles`; the required IANA timezone data is available in both checked environments.
+- Corrected the earlier route fixture dates from future `2030` observations to historical synthetic `2020` observations, so the pre-existing period route regression continues to test its intended behavior under the new future-date protection.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused PostgreSQL period regressions | **4 passed, 0 failed, 0 skipped** in **8.25 s**. |
+| Complete restricted-role PostgreSQL database suite | **29 passed, 0 failed, 0 skipped** in **18.61 s**. |
+| Backend Ruff (`app`, `tests`) | Passed. |
+| Changed-file Ruff formatting | Passed: `periods.py`, `routes_periods.py`, and `test_database.py` are formatted. |
+| `git diff --check` | Passed. |
+
+The prior historical log count of 41 refers to the then-merged integration tree; this checkout's actual current `test_database.py` collection is 29 tests, and none were skipped. The scope of this phase intentionally excludes AI tests and full-stack Compose smoke verification.
+
+## Final period tracking review verification — 2026-12-16
+
+Reconciled the apparent backend-test count discrepancy. The earlier **41** was the complete backend suite at that revision: **25** restricted-role database cases plus **16** host primitive/health cases. The review adds four database regressions, so the current collected backend suite is **45** total: **29** database cases plus the unchanged **16** host cases. No authentication, consent, or prior period test was removed; the database collection grew from 25 to 29, while the host collection remains 16.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Host primitive and health tests | **16 passed, 0 failed** in **2.81 s**. |
+| Current complete backend collection | **45 tests**: 29 restricted-role database and 16 host. |
+| Shared contract tests | **2 passed** in **0.030 s**. |
+| Complete merged AI suite | **274 passed** in **8.20 s**. |
+| Backend and AI Ruff; changed-file formatting; backend and AI `pip check` | Passed. Ruff reported only inaccessible unrelated cache-directory warnings. |
+| Compose configuration and migrations | Passed in a uniquely named isolated Compose project. Alembic applied revisions `20261212_01` through `20261212_04` to its new disposable volume. |
+| Authenticated Compose smoke | Passed. Backend/AI/frontend health **200/200/200**; registration **201/201**; login **200/200**; period start/replay **201/201**; overlap **409**; future date **422**; invalid timezone **422**; completion **200**; correction **200**; string revision **422**; cross-account update **404**; deletion/replay **204/204**. |
+| `git diff --check` | Passed. |
+
+The period endpoints explicitly allow `503` in the shared OpenAPI `Error503` responses. The normative contract also calls for `Retry-After` on temporary `503` and `no-store` for health-record/auth responses; `period_unavailable`, `Retry-After: 1`, and `Cache-Control: no-store` are therefore contract-compatible and need no shared-contract change. Strict `YYYY-MM-DD` parsing and trusted-clock IANA-zone validation implement the documented requirement that calendar dates use the event timezone and disallow future local observations.
+
+GitHub CLI is not installed on this workstation, so the PR base cannot be verified locally through `gh`. Confirm manually in GitHub that the period-tracking PR targets `develop`, not `main`, before requesting review.

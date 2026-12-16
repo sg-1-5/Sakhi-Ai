@@ -4,9 +4,11 @@ import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from alembic.config import Config
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, delete, inspect, select, text, update
 from sqlalchemy.engine import make_url
@@ -14,6 +16,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
+from app import routes_periods
 from app.auth import reset_auth_rate_limits
 from app.config import Settings, get_settings
 from app.consents import has_affirmative_consent
@@ -1354,28 +1357,28 @@ def test_period_routes_are_owned_idempotent_and_constraint_safe(
                 start = await first.post(
                     "/api/v1/periods",
                     headers={**headers, "Idempotency-Key": f"period-start-{unique}"},
-                    json={"date": "2030-04-01", "timezone": "Asia/Kolkata"},
+                    json={"date": "2020-04-01", "timezone": "Asia/Kolkata"},
                 )
                 replay = await first.post(
                     "/api/v1/periods",
                     headers={**headers, "Idempotency-Key": f"period-start-{unique}"},
-                    json={"date": "2030-04-01", "timezone": "Asia/Kolkata"},
+                    json={"date": "2020-04-01", "timezone": "Asia/Kolkata"},
                 )
                 overlap = await first.post(
                     "/api/v1/periods",
                     headers={**headers, "Idempotency-Key": f"period-overlap-{unique}"},
-                    json={"date": "2030-04-02", "timezone": "Asia/Kolkata"},
+                    json={"date": "2020-04-02", "timezone": "Asia/Kolkata"},
                 )
                 period_id = start.json()["id"]
                 bad_end = await first.put(
                     f"/api/v1/periods/{period_id}/end",
                     headers={**headers, "Idempotency-Key": f"period-bad-end-{unique}"},
-                    json={"date": "2030-03-31"},
+                    json={"date": "2020-03-31"},
                 )
                 ended = await first.put(
                     f"/api/v1/periods/{period_id}/end",
                     headers={**headers, "Idempotency-Key": f"period-end-{unique}"},
-                    json={"date": "2030-04-04"},
+                    json={"date": "2020-04-04"},
                 )
                 foreign = await second.put(
                     f"/api/v1/periods/{period_id}",
@@ -1385,8 +1388,8 @@ def test_period_routes_are_owned_idempotent_and_constraint_safe(
                         "Idempotency-Key": f"period-foreign-{unique}",
                     },
                     json={
-                        "start_date": "2030-04-01",
-                        "end_date": "2030-04-04",
+                        "start_date": "2020-04-01",
+                        "end_date": "2020-04-04",
                         "timezone": "UTC",
                         "expected_revision": 2,
                     },
@@ -1395,8 +1398,8 @@ def test_period_routes_are_owned_idempotent_and_constraint_safe(
                     f"/api/v1/periods/{period_id}",
                     headers={**headers, "Idempotency-Key": f"period-correct-{unique}"},
                     json={
-                        "start_date": "2030-04-01",
-                        "end_date": "2030-04-05",
+                        "start_date": "2020-04-01",
+                        "end_date": "2020-04-05",
                         "timezone": "UTC",
                         "expected_revision": 2,
                     },
@@ -1449,3 +1452,417 @@ def test_period_routes_are_owned_idempotent_and_constraint_safe(
     assert foreign.status_code == 404
     assert corrected.status_code == 200 and corrected.json()["revision"] == 3
     assert deleted.status_code == delete_replay.status_code == 204
+
+
+def test_period_strict_validation_rejects_untrusted_inputs(session: Session) -> None:
+    """Invalid period observations never append records or successful receipts."""
+    unique = uuid.uuid4().hex
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> list[object]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                origin = "http://127.0.0.1:3000"
+                credentials = {
+                    "email": f"period-strict-{unique}@example.test",
+                    "password": "synthetic-password-2030",
+                }
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        "Origin": origin,
+                        "Idempotency-Key": f"period-strict-register-{unique}",
+                    },
+                    json=credentials,
+                )
+                login = await client.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=credentials
+                )
+                headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+                invalid = []
+                invalid_payloads = (
+                    {"date": 1893456000, "timezone": "UTC"},
+                    {"date": True, "timezone": "UTC"},
+                    {"date": "1893456000", "timezone": "UTC"},
+                    {"date": "2020-01-01T00:00:00Z", "timezone": "UTC"},
+                    {"date": "2020-02-30", "timezone": "UTC"},
+                    {"date": "2020-01-01", "timezone": "Not/AZone"},
+                    {"date": "2999-01-01", "timezone": "UTC"},
+                )
+                for index, payload in enumerate(invalid_payloads):
+                    invalid.append(
+                        await client.post(
+                            "/api/v1/periods",
+                            headers={
+                                **headers,
+                                "Idempotency-Key": f"period-invalid-{index}-{unique}",
+                            },
+                            json=payload,
+                        )
+                    )
+                valid = await client.post(
+                    "/api/v1/periods",
+                    headers={
+                        **headers,
+                        "Idempotency-Key": f"period-valid-{unique}",
+                    },
+                    json={"date": "2020-01-01", "timezone": "Asia/Kolkata"},
+                )
+                future_end = await client.put(
+                    f"/api/v1/periods/{valid.json()['id']}/end",
+                    headers={
+                        **headers,
+                        "Idempotency-Key": f"period-future-end-{unique}",
+                    },
+                    json={"date": "2999-01-01"},
+                )
+                invalid_corrections = []
+                invalid_correction_payloads = (
+                    {
+                        "start_date": "2999-01-01",
+                        "end_date": None,
+                        "timezone": "Asia/Kolkata",
+                        "expected_revision": 1,
+                    },
+                    {
+                        "start_date": "2020-01-01",
+                        "end_date": None,
+                        "timezone": "Asia/Kolkata",
+                        "expected_revision": True,
+                    },
+                    {
+                        "start_date": "2020-01-01",
+                        "end_date": None,
+                        "timezone": "Asia/Kolkata",
+                        "expected_revision": "1",
+                    },
+                    {
+                        "start_date": "2020-01-01",
+                        "end_date": None,
+                        "timezone": "Asia/Kolkata",
+                        "expected_revision": 1.0,
+                    },
+                )
+                for index, payload in enumerate(invalid_correction_payloads):
+                    invalid_corrections.append(
+                        await client.put(
+                            f"/api/v1/periods/{valid.json()['id']}",
+                            headers={
+                                **headers,
+                                "Idempotency-Key": f"period-invalid-correction-{index}-{unique}",
+                            },
+                            json=payload,
+                        )
+                    )
+                return [*invalid, valid, future_end, *invalid_corrections]
+        finally:
+            app.dependency_overrides.clear()
+
+    responses = asyncio.run(exercise())
+    assert all(response.status_code == 422 for response in responses[:7])
+    assert responses[7].status_code == 201
+    assert all(response.status_code == 422 for response in responses[8:])
+    assert all(
+        response.headers["cache-control"] == "no-store" for response in responses
+    )
+    account = session.scalar(
+        select(Account).where(Account.email == f"period-strict-{unique}@example.test")
+    )
+    assert account is not None
+    assert session.scalar(
+        select(Period).where(
+            Period.account_id == account.id, Period.start_date == date(2020, 1, 1)
+        )
+    )
+    assert (
+        session.scalar(
+            select(IdempotencyRecord).where(
+                IdempotencyRecord.account_id == account.id,
+                IdempotencyRecord.operation.in_(("periods.end", "periods.correct")),
+            )
+        )
+        is None
+    )
+    assert (
+        len(
+            session.scalars(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.account_id == account.id,
+                    IdempotencyRecord.operation == "periods.start",
+                )
+            ).all()
+        )
+        == 1
+    )
+
+
+def test_period_observation_uses_record_timezone_for_calendar_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server clock is interpreted in the submitted record's IANA timezone."""
+
+    class FrozenDateTime:
+        @classmethod
+        def now(cls, timezone):
+            return datetime(2020, 1, 1, 0, 30, tzinfo=UTC).astimezone(timezone)
+
+    monkeypatch.setattr(routes_periods, "datetime", FrozenDateTime)
+    routes_periods._validate_observation(date(2020, 1, 1), "Pacific/Kiritimati")
+    with pytest.raises(HTTPException) as rejected:
+        routes_periods._validate_observation(date(2020, 1, 1), "America/Los_Angeles")
+    assert rejected.value.status_code == 422
+    assert rejected.value.detail == "future_observation"
+
+
+def test_period_concurrent_idempotent_mutations_replay_original_receipts(
+    session: Session,
+) -> None:
+    """Separate request sessions serialize identical keys before state inspection."""
+    unique = uuid.uuid4().hex
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> tuple[object, ...]:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                origin = "http://127.0.0.1:3000"
+                credentials = {
+                    "email": f"period-concurrent-{unique}@example.test",
+                    "password": "synthetic-password-2030",
+                }
+                await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        "Origin": origin,
+                        "Idempotency-Key": f"period-concurrent-register-{unique}",
+                    },
+                    json=credentials,
+                )
+                login = await client.post(
+                    "/api/v1/auth/login", headers={"Origin": origin}, json=credentials
+                )
+                headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+
+                async def post_start(key: str, day: str):
+                    return await client.post(
+                        "/api/v1/periods",
+                        headers={**headers, "Idempotency-Key": key},
+                        json={"date": day, "timezone": "UTC"},
+                    )
+
+                start_key = f"period-concurrent-start-{unique}"
+                starts = await asyncio.gather(
+                    post_start(start_key, "2020-03-01"),
+                    post_start(start_key, "2020-03-01"),
+                )
+                conflict = await post_start(start_key, "2020-03-02")
+                period_id = starts[0].json()["id"]
+
+                async def end(key: str):
+                    return await client.put(
+                        f"/api/v1/periods/{period_id}/end",
+                        headers={**headers, "Idempotency-Key": key},
+                        json={"date": "2020-03-04"},
+                    )
+
+                end_key = f"period-concurrent-end-{unique}"
+                ends = await asyncio.gather(end(end_key), end(end_key))
+
+                async def correct(key: str, revision: int):
+                    return await client.put(
+                        f"/api/v1/periods/{period_id}",
+                        headers={**headers, "Idempotency-Key": key},
+                        json={
+                            "start_date": "2020-03-01",
+                            "end_date": "2020-03-05",
+                            "timezone": "UTC",
+                            "expected_revision": revision,
+                        },
+                    )
+
+                correction_key = f"period-concurrent-correct-{unique}"
+                corrections = await asyncio.gather(
+                    correct(correction_key, 2), correct(correction_key, 2)
+                )
+                stale_corrections = await asyncio.gather(
+                    correct(f"period-stale-correct-a-{unique}", 3),
+                    correct(f"period-stale-correct-b-{unique}", 3),
+                )
+
+                async def remove(key: str, revision: int):
+                    return await client.delete(
+                        f"/api/v1/periods/{period_id}",
+                        headers={
+                            **headers,
+                            "Idempotency-Key": key,
+                            "If-Match": f'"{revision}"',
+                        },
+                    )
+
+                deletion_key = f"period-concurrent-delete-{unique}"
+                deletions = await asyncio.gather(
+                    remove(deletion_key, 4), remove(deletion_key, 4)
+                )
+                deleted_replay = await remove(deletion_key, 4)
+                stale = await remove(f"period-stale-{unique}", 2)
+                return (
+                    *starts,
+                    conflict,
+                    *ends,
+                    *corrections,
+                    *stale_corrections,
+                    *deletions,
+                    deleted_replay,
+                    stale,
+                )
+        finally:
+            app.dependency_overrides.clear()
+
+    results = asyncio.run(exercise())
+    assert all(result.status_code == 201 for result in results[:2])
+    assert results[0].json() == results[1].json()
+    assert results[2].status_code == 409
+    assert all(result.status_code == 200 for result in results[3:5])
+    assert results[3].json() == results[4].json()
+    assert all(result.status_code == 200 for result in results[5:7])
+    assert results[5].json() == results[6].json()
+    assert sorted(result.status_code for result in results[7:9]) == [200, 409]
+    assert all(result.status_code == 204 for result in results[9:12])
+    assert results[12].status_code == 404
+    account = session.scalar(
+        select(Account).where(
+            Account.email == f"period-concurrent-{unique}@example.test"
+        )
+    )
+    assert account is not None
+    assert (
+        session.scalar(select(Period.id).where(Period.account_id == account.id)) is None
+    )
+
+
+def test_period_operation_lock_timeout_rolls_back_and_recovers(
+    session: Session,
+) -> None:
+    """A held idempotency-operation lock returns a bounded retryable response."""
+    unique = uuid.uuid4().hex
+    email = f"period-lock-{unique}@example.test"
+    key = f"period-lock-start-{unique}"
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        consent_lock_timeout_seconds=1,
+    )
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def register_and_login() -> tuple[AsyncClient, dict[str, str], UUID]:
+        client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+        origin = "http://127.0.0.1:3000"
+        credentials = {"email": email, "password": "synthetic-password-2030"}
+        registered = await client.post(
+            "/api/v1/auth/register",
+            headers={
+                "Origin": origin,
+                "Idempotency-Key": f"period-lock-register-{unique}",
+            },
+            json=credentials,
+        )
+        assert registered.status_code == 201
+        login = await client.post(
+            "/api/v1/auth/login", headers={"Origin": origin}, json=credentials
+        )
+        assert login.status_code == 200
+        account = session.scalar(select(Account).where(Account.email == email))
+        assert account is not None
+        return (
+            client,
+            {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]},
+            account.id,
+        )
+
+    app.dependency_overrides[get_db] = request_db
+    app.dependency_overrides[get_settings] = lambda: settings
+    lock_session = Session(session.get_bind())
+    try:
+        client, headers, account_id = asyncio.run(register_and_login())
+        operation = "periods.start"
+        lock_session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"sakhi-period-v1:{account_id}:{operation}:{key}"},
+        )
+        start = time.monotonic()
+        timed_out = asyncio.run(
+            client.post(
+                "/api/v1/periods",
+                headers={**headers, "Idempotency-Key": key},
+                json={"date": "2020-05-01", "timezone": "UTC"},
+            )
+        )
+        elapsed = time.monotonic() - start
+        assert timed_out.status_code == 503
+        assert timed_out.json()["error"]["code"] == "period_unavailable"
+        assert timed_out.headers["retry-after"] == "1"
+        assert timed_out.headers["cache-control"] == "no-store"
+        assert 0.75 <= elapsed < 3
+        assert (
+            session.scalar(select(Period.id).where(Period.account_id == account_id))
+            is None
+        )
+        assert (
+            session.scalar(
+                select(IdempotencyRecord.id).where(
+                    IdempotencyRecord.account_id == account_id,
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                )
+            )
+            is None
+        )
+        lock_session.rollback()
+        retry = asyncio.run(
+            client.post(
+                "/api/v1/periods",
+                headers={**headers, "Idempotency-Key": key},
+                json={"date": "2020-05-01", "timezone": "UTC"},
+            )
+        )
+        assert retry.status_code == 201
+        assert retry.headers["cache-control"] == "no-store"
+        assert (
+            session.scalar(select(Period.id).where(Period.account_id == account_id))
+            is not None
+        )
+        asyncio.run(client.aclose())
+    finally:
+        lock_session.rollback()
+        lock_session.close()
+        app.dependency_overrides.clear()
