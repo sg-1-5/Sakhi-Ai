@@ -1,5 +1,29 @@
 # AI build log
 
+### PR #19 RAG review fixes recovered · 2026-12-23
+
+Compared original correction commit `39f8f31` with the current `develop` tree (`0f8b38b`). All four review fixes and their focused regressions were missing. Restored only the corresponding changes from `39f8f31` in `ai-service/app/medical_knowledge.py` and `ai-service/tests/test_medical_knowledge.py`; Sprint 5B semantic retrieval and embedding code was left intact.
+
+- Source approval denies `clinical_review=REJECTED` even when an approval permits unreviewed documents.
+- Publisher and version metadata are URL-safe base64 encoded in evidence framing; instructions and evidence remain in separate system and user messages.
+- Model abstentions are replaced with the fixed application response and empty citations.
+- Grounding validation uses only hits that fit into the assembled context, preventing citations to truncated evidence.
+
+#### Verification
+
+Commands used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` (Python 3.12). The Sprint 5B venv at `/tmp/sakhi-5b-semantic-venv` did not contain pytest, so the existing complete AI test environment was used; no dependencies were installed or changed.
+
+| Command/check | Actual result |
+| --- | --- |
+| Focused RAG: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py` | **20 passed**. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` | **577 passed**. |
+| Shared contracts from repository root: `python -m unittest discover -s contracts -v` | **3 passed**. |
+| AI Ruff: `python -m ruff check --no-cache .` | All checks passed. |
+| AI format: `python -m ruff format --check --no-cache .` | **Failed on three pre-existing files**: `LANGCHAIN_SPRINT_3B.md`, `app/history_adapter.py`, and `tests/test_health.py`. |
+| Whitespace: `git diff --check` | Passed. |
+
+No embedding or retrieval ranking changes were made. No commit, push or merge was performed. The patch is ready for PR review; repository-wide formatting remains a pre-existing CI/readiness gap in the three files listed above.
+
 ## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
 
 Implemented on `feature/ai-symptom-analytics` at `fb8fe97`, based on the fetched `origin/develop`. Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, API contract guide and OpenAPI fixtures, privacy and medical safety designs, Sprint 4B analytics, Sprint 4C history adapter, typed tool registry, agent workflow, safety routing and inference budget implementation. No standalone Sprint 2E design document was present in this checkout; the current shared contract and open decisions are the design input.
