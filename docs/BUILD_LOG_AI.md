@@ -1295,3 +1295,74 @@ No confirmed defect was found and no source or test changes were required. The f
 Reused the previously recorded **440 passed** full-suite baseline (4.82 s) and **2 passed** shared-contract baseline, as authorized, because this review required no source changes. Those are historical results, not newly rerun checks. Backend/database, live providers, real-model selection quality and qualified clinical validation were not assessed.
 
 **Commit readiness:** technically ready to prepare a Sprint 4A commit for review; the five new AI files are currently untracked and must be deliberately included with this build log. Joint Developer 2 review of architecture, security and safety and passing hosted CI remain required before merge under `AGENTS.md`; this acceptance review does not substitute for that independent review. HTTP agent integration and real-user clinical use remain outside this sprint. No commit, push or merge was performed.
+
+## Sprint 5A · Privacy-aware RAG and medical knowledge base foundation · 2026-12-23
+
+Implemented on the already-created `feature/ai-rag` worktree at `fb8fe97` (`origin/develop` tracking base). The tree was initially clean. No fetch, additional worktree, Git metadata change, commit, push or merge was performed. Read repository contributor guidance, architecture, privacy, contracts, RAG strategy, safety design, provider registry, tools, inference session and this build log. Scope is AI service and AI-owned documentation only; no backend, frontend, shared contract, consent or dependency change was made.
+
+### Architecture and source handling
+
+- Added immutable strict document/chunk DTOs with HTTPS source URL, publisher, version, license status and evidence, retrieval date, language, topic, content hash, offsets and clinical-review state. Topics include menstrual cycles, irregular periods, bleeding, leakage, cramps, menstrual hygiene, PMS, PCOS awareness and general wellness.
+- Ingestion performs Unicode/newline/whitespace normalization, bounded character chunking with overlap and duplicate-content removal. IDs are stable for source document/version/content. Malformed, unapproved, license-unverified, unsupported URL and instruction-like content is rejected. It never promotes clinical-review status.
+- Source approval binds exact source IDs, URLs and license evidence, with explicit policy for unreviewed content. Private records cannot be represented in this reference-document schema and are not part of the AI tool registry.
+- Added the requested NHS, MedlinePlus/NLM, NIH/NICHD, WHO, ACOG and National Health Mission India candidate catalog. It is metadata only: no source body was downloaded or ingested. Each page/document needs item-level reuse verification; rights vary. MedlinePlus distinguishes public-domain health-topic summaries from third-party copyrighted material and requires attribution for public-domain material. ACOG and other non-government sources default to permission-required unless verified. No source is clinically approved by this implementation.
+- `DeterministicHashEmbedding` provides reproducible feature-hash vectors solely for local tests; it is not a learned semantic model. Provider-neutral embedding and index boundaries allow a later Sentence Transformers adapter and pgvector repository. In-memory vector retrieval uses cosine; keyword overlap is the transparent baseline. Ranking tie breaks are deterministic and `top_k` is bounded.
+- Context assembly bounds characters and encloses evidence as untrusted text. Structured generation uses `InferenceSession.dispatch`, the shared budget/deadline and a strict JSON response schema. Citation validation requires an eligible retrieved chunk and an exact quote within its text; parser, provider, budget and citation failures abstain. The optional `synthetic_rag_registry` only exposes a bounded query and renders source evidence through trusted application code. It is not added to default tools or signed HTTP chat. Existing safety-first routing, typed permissions, mock defaults, closed signed chat and safe fallback remain unchanged.
+- Prompt-injection handling quarantines several common instruction markers and frames retrieved passages as untrusted data. This heuristic cannot detect all adversarial wording; a qualified source review, stronger adversarial test set and isolation review remain necessary.
+- No real health records, medical corpus, API calls, provider requests, persistent index or medical advice generation was used. Demonstration passages are fabricated topic labels explicitly identified as non-medical text.
+
+Detailed interfaces, proposed catalog, synthetic benchmark, limitations, future integration and interview concepts are in [MEDICAL_RAG_SPRINT_5A.md](../ai-service/MEDICAL_RAG_SPRINT_5A.md). `demonstrate_rag.py` is an offline end-to-end retrieval/rendering example; `evaluate_rag.py` compares keyword and deterministic hash-vector mechanics on ten synthetic labels (nine relevant topic queries and one irrelevant query).
+
+### Synthetic benchmark
+
+Actual `evaluate_rag.py` output on this machine (milliseconds are one local single-process sample per query; not a performance claim):
+
+| Retriever | Precision@3 | Recall@3 | MRR | Citation metadata valid | Irrelevant abstention | Mean latency ms | Inference attempts / tokens | Simulated / actual external cost |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- | --- |
+| Keyword overlap | 0.3333 | 1.0000 | 1.0000 | 1.0000 | Yes; 0 relevant abstentions | 0.3612 | 0 / n/a | USD 0 / USD 0 |
+| Deterministic hash vector | 0.3333 | 1.0000 | 1.0000 | 1.0000 | Yes; 0 relevant abstentions | 1.0955 | 0 / n/a | USD 0 / USD 0 |
+
+This benchmark’s labels and text are invented. Top-three chunk precision is reduced by multiple chunks from a single document. Perfect recall/MRR only show that this tiny fixture is easy for both lexical-like methods; they do not demonstrate semantic retrieval, clinical correctness, citation entailment or real embedding quality. Retrieval runs zero model calls, so tokens are not applicable; costs are both zero.
+
+### Actual verification
+
+Python 3.12 environment `/tmp/sakhi-sprint3e-QoDIBd`; no dependencies were installed.
+
+| Command | Actual result |
+| --- | --- |
+| Focused new tests: `python -W error::DeprecationWarning -m pytest -q tests/test_medical_knowledge.py tests/test_rag_tools.py -o faulthandler_timeout=15` | **13 passed** in 0.87 s. Includes ingestion/approval/license, normalization/chunk bounds/dedup, deterministic rankings, irrelevant abstention, context bounds, exact citation spans, source separation, permissions and urgent precedence. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **535 passed** in 7.83 s. |
+| `python -m ruff check .` | All checks passed. |
+| `python -m ruff format --check app/medical_knowledge.py app/rag_tools.py app/rag_fixtures.py evaluate_rag.py demonstrate_rag.py tests/test_medical_knowledge.py tests/test_rag_tools.py` | All seven changed Python files formatted. A repository-wide format check reports three pre-existing unrelated files (`LANGCHAIN_SPRINT_3B.md`, `app/history_adapter.py`, `tests/test_health.py`) needing reformatting; they were left untouched. |
+| `python -m pip check` | No broken requirements found. |
+| Root `python -m unittest discover -s contracts -v` | **3 passed** in 0.026 s. Shared contracts unchanged. |
+| `python demonstrate_rag.py` | Synthetic relevant query rendered source IDs/URLs; irrelevant query abstained. No network/provider call. |
+| `python evaluate_rag.py` | Produced table above; no inference calls or external cost. |
+| `git diff --check` | Passed after documentation/source changes. |
+
+No source approval for actual NHS, MedlinePlus, NIH, WHO, ACOG or NHM material is included. The implementation needs cross-developer architecture/security/safety review before integration, a clinically reviewed corpus before any medical grounding, plus future multilingual retrieval and adversarial/claim-entailment evaluation. There is no signed HTTP route, persistent pgvector implementation, external embedding model, backend integration or real-user capability in Sprint 5A. No commit, push, merge, deployment or external expenditure occurred.
+
+### Sprint 5A focused independent acceptance review · 2026-12-23
+
+Reviewed the current uncommitted `feature/ai-rag` implementation against the Sprint 5A acceptance risks. The focused review found and fixed four concrete gaps:
+
+- **Source approval:** source ID/URL/license equality alone let changed body or version metadata pass. `ApprovedDocument` now binds document ID, URL, title, publisher, version, language, retrieval date, topic, clinical-review provenance and SHA-256 of normalized content. The registry rejects duplicate document/version entries. A source registry is trusted application configuration; this validation cannot make caller-created approval policy trustworthy.
+- **Context size and vector safety:** context assembly now counts inter-block separators exactly. Cosine similarity rejects dimension mismatch, overlarge vectors and non-finite components, handles zero vectors with similarity zero, uses stable norms and clamps rounding. The index rejects empty/non-finite/inconsistent/oversized vectors.
+- **Grounding:** exact valid citations previously allowed unrelated extra answer text. A non-abstaining answer must now be a verbatim substring of one of its exact cited spans. Fabricated chunk IDs, quotes absent from retrieved text, duplicate citations, uncited answers and claims outside cited text fail closed. This checks provenance and verbatim support, not nuanced medical entailment.
+- **Indirect prompt injection:** ingestion screening now also rejects common instruction overrides and evidence-fence delimiters, preventing a document from closing the untrusted context frame. This remains heuristic screening; obfuscated or novel instructions can evade it. Retrieved evidence remains explicitly untrusted, with application-owned rendering and no default HTTP integration.
+
+Reviewed chunk identity/version behavior, same-document duplicate removal, deterministic tie breaks, lexical/hash-vector ranking, irrelevant abstention threshold, top-k and character bounds. Evaluation now applies the same 0.15 score abstention rule as the optional tool, reports relevant-query abstentions, validates a generated test citation through the citation validator, and reports simulated plus actual external cost (both zero). Precision@3 divides by k including missing slots; recall@3 and MRR use the nine labeled relevant queries. Citation provenance validity is constructed from the retrieved top span; it does not measure claim entailment. Retrieval-only inference attempts/tokens are zero/not applicable.
+
+The opt-in RAG tool remains subject to the inherited allowlist check, shared `InferenceSession`, workflow deadline, fallback and deterministic urgent-first intake. A dedicated regression forces a disabled RAG tool selection and observes `tool_denied`; urgent routing remains zero-model-call. No public medical source content, private records, network/provider calls or persistent storage were found in the RAG implementation and fixtures. The index is in memory only.
+
+| Verification after review fixes | Actual outcome |
+| --- | --- |
+| Focused RAG: `python -W error::DeprecationWarning -m pytest -q tests/test_medical_knowledge.py tests/test_rag_tools.py -o faulthandler_timeout=15` | **17 passed** in 0.90 s. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **539 passed** in 7.32 s. |
+| `python -m ruff check .` | All checks passed. |
+| `python -m pip check` | No broken requirements found. |
+| Root `python -m unittest discover -s contracts -v` | **3 passed** in 0.027 s. |
+| `python evaluate_rag.py` | Keyword: P@3 0.3333, R@3 1.0, MRR 1.0, citation provenance 1.0, irrelevant abstention true, 0 relevant abstentions, 0.3612 ms mean; vector: 0.3333, 1.0, 1.0, 1.0, true, 0, 1.0955 ms. Both: 0 attempts, tokens n/a, simulated/actual cost USD 0. |
+| `python demonstrate_rag.py` | Relevant synthetic fixture retrieved and cited; unrelated query abstained; no network/provider calls. |
+
+The fixture remains deliberately tiny and non-medical; performance and ranking values must not be used as model-quality evidence. Qualified clinical review, item-level source rights verification, adversarial multilingual prompt-injection work and semantic claim-support evaluation remain open before any real corpus or integration. No Git metadata changes, commit, push, merge, deployment or external calls occurred during this review.
