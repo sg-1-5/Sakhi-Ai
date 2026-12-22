@@ -773,7 +773,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               }
             },
@@ -792,7 +794,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               }
             },
@@ -811,7 +815,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               }
             },
@@ -830,7 +836,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               }
             },
@@ -849,7 +857,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               },
               "Retry-After": {
@@ -874,7 +884,9 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               },
               "Retry-After": {
@@ -944,7 +956,7 @@
     "/api/v1/symptoms": {
       "post": {
         "operationId": "logSymptom",
-        "description": "Date cannot be in the future locally. Use owner account; omitted severity means unknown.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Subjective severity zero differs from missing. Symptom notes are deferred pending retention and receipt review.",
         "x-owner": "platform",
         "security": [
           {
@@ -955,6 +967,17 @@
         "responses": {
           "201": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -964,22 +987,22 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "$ref": "#/components/responses/ObservationError401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "$ref": "#/components/responses/ObservationError403"
           },
           "409": {
-            "$ref": "#/components/responses/Error409"
+            "$ref": "#/components/responses/ObservationError409"
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "$ref": "#/components/responses/ObservationError422"
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "$ref": "#/components/responses/ObservationError429"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "$ref": "#/components/responses/ObservationError503"
           }
         },
         "parameters": [
@@ -989,9 +1012,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "example": "synthetic-operation-001",
               "minLength": 16,
-              "maxLength": 128
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
             }
           }
         ],
@@ -1005,12 +1028,109 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "listSymptomObservations",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Filter inclusively on local date. Order by local date DESC, id DESC; ID only breaks ties for pagination and is not occurrence time. Cursor binds account, normalized filters and effective page size. Changes between pages may omit or repeat records.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SymptomHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Effective page size; omitted means 20. The cursor is bound to this effective size.",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque continuation token from next_cursor. Reject malformed, oversized, tampered, wrong-account, or filter/limit-mismatched tokens with a sanitized 422 response.",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-01-01"
+            }
+          },
+          {
+            "name": "through_date",
+            "in": "query",
+            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-12-31"
+            }
+          }
+        ]
       }
     },
     "/api/v1/bleeding": {
       "post": {
         "operationId": "logBleeding",
-        "description": "Date cannot be in the future locally. Require flow, overflow, leakage count or product change count. Product counts require an observation window. Record each measure separately.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. At least one bleeding measure is required; count observations require a complete anchored window. Symptom notes are deferred pending retention and receipt review.",
         "x-owner": "platform",
         "security": [
           {
@@ -1021,6 +1141,17 @@
         "responses": {
           "201": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1030,22 +1161,22 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "$ref": "#/components/responses/ObservationError401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "$ref": "#/components/responses/ObservationError403"
           },
           "409": {
-            "$ref": "#/components/responses/Error409"
+            "$ref": "#/components/responses/ObservationError409"
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "$ref": "#/components/responses/ObservationError422"
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "$ref": "#/components/responses/ObservationError429"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "$ref": "#/components/responses/ObservationError503"
           }
         },
         "parameters": [
@@ -1055,9 +1186,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "example": "synthetic-operation-001",
               "minLength": 16,
-              "maxLength": 128
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
             }
           }
         ],
@@ -1071,6 +1202,103 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "listBleedingObservations",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Filter inclusively on local date. Order by local date DESC, window_start DESC NULLS LAST, id DESC; ID only breaks ties for pagination and is not occurrence time. Cursor binds account, normalized filters and effective page size. Changes between pages may omit or repeat records.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BleedingHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Effective page size; omitted means 20. The cursor is bound to this effective size.",
+            "schema": {
+              "type": "integer",
+              "example": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque continuation token from next_cursor. Reject malformed, oversized, tampered, wrong-account, or filter/limit-mismatched tokens with a sanitized 422 response.",
+            "schema": {
+              "type": "string",
+              "example": "synthetic-cursor",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-01-01"
+            }
+          },
+          {
+            "name": "through_date",
+            "in": "query",
+            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-12-31"
+            }
+          }
+        ]
       }
     },
     "/api/v1/predictions/next-period": {
@@ -2568,7 +2796,7 @@
     "/internal/v1/symptoms": {
       "post": {
         "operationId": "aiLogSymptom",
-        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation.",
+        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation. Every response carries Cache-Control: no-store. This draft does not enable internal execution or real-data AI retrieval.",
         "x-owner": "platform",
         "security": [
           {
@@ -2580,6 +2808,17 @@
         "responses": {
           "201": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2589,22 +2828,22 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "$ref": "#/components/responses/ObservationError401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "$ref": "#/components/responses/ObservationError403"
           },
           "409": {
-            "$ref": "#/components/responses/Error409"
+            "$ref": "#/components/responses/ObservationError409"
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "$ref": "#/components/responses/ObservationError422"
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "$ref": "#/components/responses/ObservationError429"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "$ref": "#/components/responses/ObservationError503"
           }
         },
         "parameters": [
@@ -2647,7 +2886,7 @@
     "/internal/v1/bleeding": {
       "post": {
         "operationId": "aiLogBleeding",
-        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation.",
+        "description": "AI caller and single-use backend-issued grant bound to payload and key. Apply same validation as public operation. Every response carries Cache-Control: no-store. This draft does not enable internal execution or real-data AI retrieval.",
         "x-owner": "platform",
         "security": [
           {
@@ -2659,6 +2898,17 @@
         "responses": {
           "201": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2668,22 +2918,22 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "$ref": "#/components/responses/ObservationError401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "$ref": "#/components/responses/ObservationError403"
           },
           "409": {
-            "$ref": "#/components/responses/Error409"
+            "$ref": "#/components/responses/ObservationError409"
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "$ref": "#/components/responses/ObservationError422"
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "$ref": "#/components/responses/ObservationError429"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "$ref": "#/components/responses/ObservationError503"
           }
         },
         "parameters": [
@@ -2797,6 +3047,480 @@
             "$ref": "#/components/responses/Error503"
           }
         }
+      }
+    },
+    "/api/v1/symptoms/{symptom_id}": {
+      "get": {
+        "operationId": "getSymptomObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Symptom"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "symptom_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "correctSymptomObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Symptom"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "symptom_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SymptomCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSymptomObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "symptom_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$",
+              "example": "\"1\""
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/bleeding/{bleeding_id}": {
+      "get": {
+        "operationId": "getBleedingObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bleeding"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "bleeding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "correctBleedingObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bleeding"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "bleeding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BleedingCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteBleedingObservation",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ObservationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/ObservationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/ObservationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/ObservationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/ObservationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/ObservationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/ObservationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "bleeding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "00000000-0000-4000-8000-000000000001"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "example": "synthetic-operation-001"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$",
+              "example": "\"1\""
+            }
+          }
+        ]
       }
     }
   },
@@ -3288,15 +4012,17 @@
         "properties": {
           "date": {
             "type": "string",
-            "example": "2030-03-09",
             "format": "date",
-            "description": "User-reported local calendar date, resolved using the event time zone."
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
           },
           "timezone": {
             "type": "string",
             "example": "Asia/Kolkata",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
           },
           "kind": {
             "type": "string",
@@ -3313,15 +4039,23 @@
             "type": "integer",
             "example": 4,
             "minimum": 0,
-            "maximum": 10
+            "maximum": 10,
+            "description": "Subjective self-reported 0 is an observed score; omitted means no severity was reported. No clinical interpretation."
           },
-          "note": {
-            "type": "string",
-            "example": "Synthetic sample",
-            "minLength": 1,
-            "maxLength": 4000
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
           }
-        }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session."
       },
       "Symptom": {
         "type": "object",
@@ -3329,7 +4063,8 @@
         "required": [
           "id",
           "observation",
-          "source"
+          "source",
+          "revision"
         ],
         "properties": {
           "id": {
@@ -3338,7 +4073,7 @@
             "format": "uuid"
           },
           "observation": {
-            "$ref": "#/components/schemas/SymptomInput"
+            "$ref": "#/components/schemas/SymptomObservation"
           },
           "source": {
             "type": "string",
@@ -3348,6 +4083,12 @@
               "confirmed_chat",
               "import"
             ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 1,
+            "description": "Server-managed optimistic revision."
           }
         }
       },
@@ -3361,15 +4102,17 @@
         "properties": {
           "date": {
             "type": "string",
-            "example": "2030-03-09",
             "format": "date",
-            "description": "User-reported local calendar date, resolved using the event time zone."
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
           },
           "timezone": {
             "type": "string",
             "example": "Asia/Kolkata",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
           },
           "flow": {
             "type": "string",
@@ -3380,17 +4123,20 @@
               "moderate",
               "spotting",
               "unknown"
-            ]
+            ],
+            "description": "Explicit unknown is distinct from an omitted flow field."
           },
           "overflow": {
             "type": "boolean",
-            "example": false
+            "example": false,
+            "description": "False is an observed answer; omitted means not reported."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
           },
           "product_type": {
             "type": "string",
@@ -3407,14 +4153,75 @@
             "type": "integer",
             "example": 3,
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
-            "maximum": 1440
+            "maximum": 1440,
+            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+            "example": "2020-03-09T09:00:00+05:30",
+            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
           }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "anyOf": [
+          {
+            "required": [
+              "flow"
+            ]
+          },
+          {
+            "required": [
+              "overflow"
+            ]
+          },
+          {
+            "required": [
+              "leakage_count"
+            ]
+          },
+          {
+            "required": [
+              "product_change_count"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "window_start": [
+            "observation_minutes"
+          ],
+          "observation_minutes": [
+            "window_start"
+          ],
+          "leakage_count": [
+            "window_start",
+            "observation_minutes"
+          ],
+          "product_change_count": [
+            "product_type",
+            "window_start",
+            "observation_minutes"
+          ]
         }
       },
       "Bleeding": {
@@ -3423,7 +4230,8 @@
         "required": [
           "id",
           "observation",
-          "source"
+          "source",
+          "revision"
         ],
         "properties": {
           "id": {
@@ -3432,7 +4240,7 @@
             "format": "uuid"
           },
           "observation": {
-            "$ref": "#/components/schemas/BleedingInput"
+            "$ref": "#/components/schemas/BleedingObservation"
           },
           "source": {
             "type": "string",
@@ -3442,6 +4250,12 @@
               "confirmed_chat",
               "import"
             ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 1,
+            "description": "Server-managed optimistic revision."
           }
         }
       },
@@ -4276,6 +5090,454 @@
             }
           }
         }
+      },
+      "SymptomObservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "kind",
+          "period_id"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
+          },
+          "kind": {
+            "type": "string",
+            "example": "cramps",
+            "enum": [
+              "cramps",
+              "pain",
+              "mood",
+              "fatigue",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "integer",
+            "example": 4,
+            "minimum": 0,
+            "maximum": 10
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
+          }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session."
+      },
+      "SymptomCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "kind",
+          "expected_revision"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
+          },
+          "kind": {
+            "type": "string",
+            "example": "cramps",
+            "enum": [
+              "cramps",
+              "pain",
+              "mood",
+              "fatigue",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "integer",
+            "example": 4,
+            "minimum": 0,
+            "maximum": 10
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 1,
+            "description": "Exact current revision required for atomic replacement; booleans, strings and floats are invalid."
+          }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session."
+      },
+      "SymptomHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "description": "Own observations ordered by local date DESC, id DESC. ID is only a stable pagination tie-breaker; it does not establish occurrence chronology. Pages are not a frozen snapshot.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Symptom"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BleedingObservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "period_id"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
+          },
+          "flow": {
+            "type": "string",
+            "example": "heavy",
+            "enum": [
+              "heavy",
+              "light",
+              "moderate",
+              "spotting",
+              "unknown"
+            ],
+            "description": "Explicit unknown is distinct from an omitted flow field."
+          },
+          "overflow": {
+            "type": "boolean",
+            "example": false,
+            "description": "False is an observed answer; omitted means not reported."
+          },
+          "leakage_count": {
+            "type": "integer",
+            "example": 2,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+          },
+          "product_type": {
+            "type": "string",
+            "example": "pad",
+            "enum": [
+              "pad",
+              "tampon",
+              "cup",
+              "disc",
+              "other"
+            ]
+          },
+          "product_change_count": {
+            "type": "integer",
+            "example": 3,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+          },
+          "observation_minutes": {
+            "type": "integer",
+            "example": 720,
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+            "example": "2020-03-09T09:00:00+05:30",
+            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+          }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "anyOf": [
+          {
+            "required": [
+              "flow"
+            ]
+          },
+          {
+            "required": [
+              "overflow"
+            ]
+          },
+          {
+            "required": [
+              "leakage_count"
+            ]
+          },
+          {
+            "required": [
+              "product_change_count"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "window_start": [
+            "observation_minutes"
+          ],
+          "observation_minutes": [
+            "window_start"
+          ],
+          "leakage_count": [
+            "window_start",
+            "observation_minutes"
+          ],
+          "product_change_count": [
+            "product_type",
+            "window_start",
+            "observation_minutes"
+          ]
+        }
+      },
+      "BleedingCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "expected_revision"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "example": "2020-03-09",
+            "description": "Local calendar date in timezone. Must not be future under the trusted clock."
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Valid IANA timezone; validate against the observation instant where present."
+          },
+          "flow": {
+            "type": "string",
+            "example": "heavy",
+            "enum": [
+              "heavy",
+              "light",
+              "moderate",
+              "spotting",
+              "unknown"
+            ],
+            "description": "Explicit unknown is distinct from an omitted flow field."
+          },
+          "overflow": {
+            "type": "boolean",
+            "example": false,
+            "description": "False is an observed answer; omitted means not reported."
+          },
+          "leakage_count": {
+            "type": "integer",
+            "example": 2,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+          },
+          "product_type": {
+            "type": "string",
+            "example": "pad",
+            "enum": [
+              "pad",
+              "tampon",
+              "cup",
+              "disc",
+              "other"
+            ]
+          },
+          "product_change_count": {
+            "type": "integer",
+            "example": 3,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+          },
+          "observation_minutes": {
+            "type": "integer",
+            "example": 720,
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit link to a period owned by this account. Period deletion clears this link only."
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+            "example": "2020-03-09T09:00:00+05:30",
+            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 1,
+            "description": "Exact current revision required for atomic replacement; booleans, strings and floats are invalid."
+          }
+        },
+        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "anyOf": [
+          {
+            "required": [
+              "flow"
+            ]
+          },
+          {
+            "required": [
+              "overflow"
+            ]
+          },
+          {
+            "required": [
+              "leakage_count"
+            ]
+          },
+          {
+            "required": [
+              "product_change_count"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "window_start": [
+            "observation_minutes"
+          ],
+          "observation_minutes": [
+            "window_start"
+          ],
+          "leakage_count": [
+            "window_start",
+            "observation_minutes"
+          ],
+          "product_change_count": [
+            "product_type",
+            "window_start",
+            "observation_minutes"
+          ]
+        }
+      },
+      "BleedingHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "description": "Own observations ordered by local date DESC, window_start DESC NULLS LAST, id DESC. ID is only a stable pagination tie-breaker; it does not establish occurrence chronology. Pages are not a frozen snapshot.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bleeding"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       }
     },
     "responses": {
@@ -4345,6 +5607,167 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ObservationError401": {
+        "description": "Authentication failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "ObservationError403": {
+        "description": "Scope, origin, consent or CSRF denied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "ObservationError404": {
+        "description": "Resource unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "ObservationError409": {
+        "description": "Conflict or idempotency replay mismatch",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "ObservationError422": {
+        "description": "Invalid input",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "ObservationError429": {
+        "description": "Rate limited",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds until retry when applicable.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "ObservationError503": {
+        "description": "Dependency unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds until retry when applicable.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         }

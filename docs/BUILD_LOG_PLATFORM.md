@@ -507,3 +507,22 @@ The route's Uvicorn access-log filter redacts cycle-history query strings, but d
 | `git diff --check` | Passed. |
 
 The restricted-role suite was rerun after the final configuration validation changes: **56 passed, 0 failed, 0 skipped**. It used only a uniquely named disposable PostgreSQL 16 container and synthetic credentials; the container was removed after verification. The original uncommitted draft checkout and all development databases remain untouched. No commit, push or merge was performed.
+
+## Sprint 2E shared observation contract draft — 2026-12-22
+
+Created isolated `feature/platform-observation-contract` worktree from fetched `origin/develop` at `fb8fe97`; the active cycle-history API checkout and its tracked and untracked draft files were not changed. Person 1 approved principles for drafting, **not** this exact contract or new consent and retention rules. No backend endpoint, migration, AI source or frontend file changed.
+
+Extended the existing public symptom and bleeding POST draft with owner-scoped list, detail, full correction and deletion operations. The proposed schemas add strict local dates, optional owned period links, server-managed revisions, strict expected revisions, bleeding-window start instants with explicit offsets, positive elapsed durations for counts, and separate null/missing versus explicit zero/false/unknown semantics. All observation responses, including documented errors, declare `Cache-Control: no-store`; applicable 429/503 responses retain `Retry-After`. Synthetic fixtures for public operations, existing internal write drafts, reports and export were reconciled with the revised shared observation schemas. This fixture change does not enable internal AI writes or real-data retrieval.
+
+The draft proposes deferring the existing optional symptom note. It removes that field from draft inputs and synthetic observation fixtures because note retention and privacy-safe durable receipts have no joint decision. `docs/DECISIONS.md` marks ADR-010 as **proposal only**. Open decisions include count meanings, incomplete windows, product compatibility, within-day occurrence order, period-link history, notes, consent policy and AI-processing authorization. The database document describes a future composite owner/period foreign key and period deletion that clears only `period_id`, preserving `account_id` and the observation; no migration was created.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. Includes new operation, security, header, strict-value and fixture checks. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both parsed successfully. |
+| `Draft202012Validator.check_schema` over OpenAPI components | All **48** component schemas validated. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; file already formatted. |
+| `git diff --check` | Passed after the build-log update. |
+
+The OpenAPI and fixtures are draft specifications only. IANA offset/date consistency, cross-midnight/DST behavior, idempotent transaction semantics, database constraints, owner isolation and telemetry redaction require runtime tests after joint contract approval and implementation. No commit, push or merge was made.
