@@ -415,3 +415,35 @@ Reconciled the apparent backend-test count discrepancy. The earlier **41** was t
 The period endpoints explicitly allow `503` in the shared OpenAPI `Error503` responses. The normative contract also calls for `Retry-After` on temporary `503` and `no-store` for health-record/auth responses; `period_unavailable`, `Retry-After: 1`, and `Cache-Control: no-store` are therefore contract-compatible and need no shared-contract change. Strict `YYYY-MM-DD` parsing and trusted-clock IANA-zone validation implement the documented requirement that calendar dates use the event timezone and disallow future local observations.
 
 GitHub CLI is not installed on this workstation, so the PR base cannot be verified locally through `gh`. Confirm manually in GitHub that the period-tracking PR targets `develop`, not `main`, before requesting review.
+
+## Sprint 2D cycle-history contract proposal — 2026-12-22
+
+Created `feature/platform-cycle-history-contract` from local `develop` at `0453aca` with a clean starting tree, leaving the completed period-tracking branch unchanged. Person 1 approved the design in principle. Recorded ADR-009 with that status and prepared the shared OpenAPI and fixture changes for both developers' exact-contract review. No endpoint, migration, AI-owned source, or runtime behavior changed.
+
+The proposal reuses authenticated `GET /api/v1/cycles`, adds inclusive `from_date` and `through_date` start-date filters, specifies descending `(start_date, id)` keyset order and account/filter/effective-limit cursor binding, preserves nullable end dates, and requires `no-store` and sanitized cursor errors. Documentation separates users' own history from future consented, delegated AI retrieval and specifies an analytics adapter limited to 12 chronological observations with a separate trusted `as_of`. The consent policy-version lifecycle remains a separate open joint decision.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed, 0 skipped. Includes new cycle-history contract assertions. |
+| `python -m ruff check contracts/test_contract.py` | Passed after formatting and simplifying the new fixture loop. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both JSON files parsed successfully. |
+| `git diff --check` | Passed before build-log update; final whitespace check follows. |
+
+These are schema/fixture checks only. Runtime behavior, database queries and security responses require implementation tests after joint contract review.
+
+## Sprint 2D contract cross-review corrections — 2026-12-22
+
+Used a separate worktree on `feature/platform-cycle-history-contract` at `d51c840`, leaving the uncommitted `feature/platform-cycle-history-api` draft untouched. PR #13's exact hosted review text could not be retrieved here: GitHub CLI is unavailable and the private PR page was inaccessible through the web tool. Applied the four corrections supplied by Person 1 in the task request.
+
+The `cycleHistory` OpenAPI operation now declares a required `Cache-Control: no-store` header on 200, 401, 403, 422, 429 and 503. Its error responses retain the shared error descriptions and `Error` schema. The operation also documents `Retry-After` for rate limiting and temporary dependency failures without changing the shared error components. A focused contract test checks the required header on every documented response, compares each error body and description with the shared response, and checks `Retry-After` where applicable. API notes and ADR-009 now prohibit health data and sensitive query values in logs, traces, metrics and other telemetry. Future AI history retrieval is conditioned on separately approved purpose-specific consent, verified delegation and the applicable internal tool grant; no new consent scope or policy was approved.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed, 0 skipped. |
+| `python -m json.tool contracts/v1/openapi.json` and `contracts/v1/mocks.json` | Both parsed successfully. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; one file already formatted. |
+| `git diff --check` | Passed before this log update; final whitespace check follows. |
+
+No endpoint implementation, AI access, commit, push or merge was performed in this worktree. The exact shared contract still awaits Person 1's re-review.
