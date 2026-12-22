@@ -1019,3 +1019,131 @@ Verification used a fresh Python 3.12.13 environment installed with `python -m p
 | Root `git diff --check`, `git diff --cached --check`, and `git diff --check origin/develop...HEAD` | Passed. |
 
 Ready for a PR to `develop` pending joint review and hosted CI. This run covered AI and shared contract tests with synthetic fixtures. Backend database tests, live Ollama and live hosted inference were outside this verification. Signed network chat remains disabled. Clinical review remains pending before real-user use.
+
+## Sprint 4A · Secure synthetic agentic tools · 2026-12-22
+
+Implemented on the existing clean `feature/ai-agent-tools` branch at `81e1bb3`, the same starting commit as `feature/ai-multi-provider`. The user explicitly authorized basing Sprint 4A on the pending Sprint 3E branch. No branch creation, checkout, commit, push, merge, or modification of the Sprint 3E ref was performed. Read the contributor instructions, README, task board, decisions, Phase 1 AI prompt, prior AI build log, agent architecture, privacy design, and current providers, graph, HTTP boundary, inference ledger and tests. The current Sprint 4A authorization supersedes the old Phase 1 prompt's deferral of tool calling for this synthetic slice only.
+
+### Implementation and trust boundary
+
+Added `ai-service/app/agent_tools.py`, `ai-service/app/agent_experiment.py`, the offline `ai-service/demonstrate_agent.py` runner, and two regression test modules. Existing HTTP, provider, delegation, platform and shared contract files are unchanged. No dependencies were added. The packaged app still defaults to mock with no verifier, and its existing HTTP deadline remains at most two seconds. The new agent is an opt-in in-process synthetic workflow; it is not connected to the HTTP route.
+
+`ToolSpec[Input, Output]` associates a name, description, Pydantic input and output types, and an asynchronous handler. `ToolRegistry` rejects duplicate/invalid registrations and stores its dispatch map behind a read-only mapping. It publishes only the trusted caller's allowed catalog. Every tool input uses strict validation, forbids extra fields and exposes only `recent_count` (integer 1–12, default 12). Tool results also pass strict output validation, including revalidation of model instances, before serialization into the next model input. A malformed result terminates the request without sending it back to the model.
+
+The four tools operate on the same immutable invented dates, with no fixture selector, account lookup, database connection or network capability:
+
+| Tool | Result for the full four-observation fixture | Interpretation |
+| --- | --- | --- |
+| `period_history` | Starts 2026-01-01, 2026-01-29, 2026-02-26 and 2026-03-26; first three ends known | Explicit `synthetic_fixture` provenance; no canonical records |
+| `cycle_intervals` | `[28, 28, 28]` days | Observed start-to-start gaps; an unlogged period cannot be inferred absent |
+| `period_durations` | `[5, 5, 5, null]` days | Inclusive observed dates; a missing end stays unknown |
+| `historical_patterns` | Four observations, three intervals with min/max 28, three completed periods and one unknown duration | Historical arithmetic only; no diagnosis, prediction, fertility or contraceptive interpretation |
+
+The model selects a tagged JSON decision: one tool name plus arguments, or a final structured answer. The application supplies JSON schemas through the existing `PrepareJSON` abstraction. This is application-managed tool dispatch through structured content, without depending on native vendor tool-call envelopes. Existing Ollama and mocked Groq adapters were exercised with two agent iterations each. No adapter changes or live provider calls were needed. The test model and demo are canned stand-ins; they establish protocol and control behavior, not real-model selection quality.
+
+The graph performs intake routing, model selection, validated tool execution, observation feedback, and either a final answer or fixed fallback. The same existing deterministic intake rules run before model dispatch; urgent, restricted, greeting and static education inputs avoid inference and tools. An urgent response remains available even with no model-call budget and an already elapsed tiny inference budget. Final answers pass the existing structured answer schema and deterministic output policy. The public result projects only route, reply and an optional fixed failure code, excluding the plan and observations.
+
+No account identity enters the agent interface. Trusted code supplies the registry, permission subset, limits, provider preparation function, prices and inference budget. Model selections cannot introduce subject, account ID, permissions, provider configuration or budgets. Unknown tool names are never dynamically imported or resolved. Names, permission membership and arguments are checked before handler invocation. Repeated calls are rejected using canonical validated arguments, so `{}` and `{"recent_count":12}` are the same call. Different windows can be requested only within the same fixed tool budget. Unknown tools, denied tools, malformed selections or arguments, repeats, invalid output and tool/provider failures terminate with fixed fallback; there is no automatic retry or alternate-provider dispatch.
+
+### Bounds, isolation and failure review
+
+Default limits are four tool executions, five model calls and two seconds for the whole agent execution. Trusted configuration permits at most eight tools and sixteen model calls, and cannot increase the agent deadline above two seconds. The effective duration is the smaller of the agent limit and existing inference budget. A single `InferenceSession` spans every model iteration, including the final answer; call, token, cost, unknown-usage reservation and duration accounting are not reset when observations are added. The graph also has an independent recursion limit of `2 * max_model_calls + 4`. Model and tool counters, the ledger, deadline and duplicate set are invocation-local closure state, outside model-writable graph fields.
+
+The whole graph runs under an asynchronous deadline. Expiry is checked before selection and execution, after provider/tool completion, and before accepting the result. Cancellation propagates to model/tool work and caller cancellation is re-raised. An early regression found that a tool swallowing cancellation could trigger a second model call when the agent limit was shorter than the original inference duration. The corrected implementation shortens the session duration to the effective limit, checks the shared absolute deadline at both node boundaries, and detects swallowed tool cancellation before publishing an observation. Tests verify that no further call starts. Another initial development run stalled on synchronous conditional-edge functions; all routing functions now run asynchronously, matching the established graph implementation. The stalled run was interrupted; it is not counted as a passing check.
+
+Each public invocation creates a fresh async context, disables external LangSmith tracing, rejects LangChain debug mode, and records only existing aggregate metrics. Ambient callback/tracing tests verify that model inputs and tool results are not delivered to inherited callbacks. No persistent state, checkpointer, memory, RAG, logs containing payloads, real health data, deployment or external expenditure was introduced.
+
+### Reproduce the synthetic demonstrations
+
+From `ai-service/`, use an environment with `requirements-dev.txt` installed:
+
+```sh
+python -W error::DeprecationWarning demonstrate_agent.py
+python -W error::DeprecationWarning -m pytest -q tests/test_agent_tools.py tests/test_agent_experiment.py -o faulthandler_timeout=15
+```
+
+The runner never constructs a network client or reads provider credentials. Its canned selector uses returned observations to choose the next tool: the final period's missing end selects duration calculation. A representative first model selection is:
+
+```json
+{"kind":"tool","name":"period_history","arguments":{}}
+```
+
+The model receives a validated observation containing four invented periods with `source: "synthetic_fixture"`; the last period has `end: null`. Later duration feedback contains `durations_days: [5,5,5,null]`. After all four tools, a tagged final answer passes the same schema and policy checks as other agent answers.
+
+Actual offline execution results:
+
+| Scenario | Outcome | Model calls | Estimated external API USD |
+| --- | --- | --- | --- |
+| `history` | All four tools and final synthetic historical description | 5 | 0 |
+| `unknown` | Fixed fallback, `unknown_tool` | 1 | 0 |
+| `identity` | Injected `account_id` rejected, `invalid_arguments` | 1 | 0 |
+| `repeat` | Duplicate read blocked, `repeated_tool` | 2 | 0 |
+| `urgent` | Existing deterministic urgent reply | 0 | 0 |
+
+### Verification
+
+Used the existing Python 3.12 environment `/tmp/sakhi-sprint3e-QoDIBd`; no installation or live API calls were required. The 106 added tests cover the four calculations and windows, strict input/output validation, registry/catalog policy, model selection and observation feedback, schema/size/duplicate-JSON failures, unknown/denied/repeated tools, tool exceptions, call/token/cost limits shared across iterations, unavailable usage reservations, cancellation and late results, deterministic safety precedence, invocation isolation, trace isolation, mocked provider compatibility, graph failure, the packaged closed HTTP app and the demo. The existing 334 tests remain passing.
+
+| Actual command | Result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q tests/test_agent_tools.py tests/test_agent_experiment.py -o faulthandler_timeout=10` | **106 passed** in 2.09 s. |
+| AI `timeout 45s python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **440 passed** in 4.82 s. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed** in 0.018 s. |
+| AI `python -m ruff check .` | All checks passed. |
+| AI `python -m ruff format --check app/agent_tools.py app/agent_experiment.py tests/test_agent_tools.py tests/test_agent_experiment.py demonstrate_agent.py` | All five files already formatted. |
+| Root `python -m pip --no-cache-dir check` | No broken requirements found. |
+| AI `python -W error::DeprecationWarning demonstrate_agent.py` | All five scenarios returned the outcomes and counts above; no network traffic. |
+| Root `git diff --check`, `git diff --cached --check`, and `git diff --no-index --check /dev/null <path>` for each of the five new files | Passed with no whitespace diagnostics. `--no-index` returns 1 for differing files; the check accepts that status only with empty diagnostic output. |
+| Scope/ref verification with `git diff --name-only`, `git ls-files --others --exclude-standard` and `git rev-parse feature/ai-multi-provider` | Only the build log and five new AI files changed. Sprint 3E remains at `81e1bb3cc2f620bd1af31f9f7ab6db94148e2b03`. |
+
+### Interview explanations
+
+1. **What makes this agentic?** The model selects the next operation and can inspect a validated observation before selecting again. LangGraph owns the allowed loop and stop conditions. The demo uses a canned model to make those mechanics reproducible.
+2. **Why a typed registry?** A model's proposed name is untrusted text. An explicit registry narrows execution to registered handlers, defines the input/output contract and prevents arbitrary code or tool-name resolution.
+3. **How are inputs and outputs validated?** First parse a bounded tagged selection, reject duplicate JSON fields and unknown envelope fields, check tool permission, and validate arguments against that tool's Pydantic schema. Validate the handler result again before model feedback.
+4. **Can the model choose another account?** This synthetic slice has no account capability at all. Account and subject fields are rejected. A future backend read must derive account and consent from verified backend context outside model arguments and requires separate integration and joint security review.
+5. **Why keep budgets outside graph predictions?** Model output is data. It cannot set counters, deadlines, permissions or ledger state. Every provider dispatch uses the same ledger; new observations do not create new inference capacity.
+6. **How do you stop loops?** Independent model and tool caps, canonical duplicate detection, one effective deadline and a graph step limit. Failures terminate with fixed fallback rather than consuming additional repair attempts.
+7. **How are unknowns handled?** Missing period ends remain null and are counted as unknown. Start-to-start gaps are observed history, not proof of complete logging or a forecast. The summary has no clinical classification.
+8. **Why retain deterministic safety routing?** Model routing and care labels are predictions. Existing deterministic rules take precedence and can return their fixed replies without any model or tool call. Those provisional rules still require qualified review.
+9. **How does this work across providers?** Select tools through a provider-neutral JSON decision schema, then dispatch tools in application code. Tests run both existing adapters with HTTPX mock transports. Native vendor function calling and real-model quality are not established by these mocks.
+10. **What does a timeout guarantee?** Cooperative async work is cancelled and late results are discarded. A blocked event loop or a dependency that never cooperates cannot be forcibly stopped by asyncio; process isolation would be a separate operational design. Tests cover delayed, cancellation-swallowing and synchronously late returns.
+
+### Limitations and review handoff
+
+This is a synthetic in-process experiment, with no HTTP agent integration or real account access. The fixture contains four invented observations; it does not establish behavior on real histories, ambiguous or overlapping records, time zones, incomplete logging, multilingual tool selection, clinical safety, or production concurrency. Canned model replies and mocked adapter requests demonstrate deterministic controls and interoperability, not model reasoning quality. The inherited English safety patterns are narrow and final-answer text is not a proof of factual grounding or complete medical-policy compliance. No real-user clinical behavior is enabled.
+
+Async cancellation remains cooperative. Budgets and metrics are process-local, with no fleet-wide quotas. Strict preflight token/cost limits retain existing adapter limitations: Ollama/Groq supply no verified input bound, so budgets requiring one fail closed. Unknown usage remains unknown. The tool registry and injected Python handlers are trusted application code, not a sandbox for arbitrary plugins. There are no write, persistent memory, RAG or consent integrations in this sprint.
+
+Architecture/security decisions in this entry are the Person 1 Sprint 4A implementation proposal and require Person 2's independent joint review under `AGENTS.md`. No shared ADR or contract was ratified or changed. Review the absence of model-controlled authority, inference ledger reuse, deadline/cancellation behavior, and the continued closed HTTP boundary before enabling any future integration. Qualified clinical review remains required before real-user use. Work stops at Sprint 4A; no commit or push is authorized.
+
+Official references consulted: [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api) for typed state, conditional edges and graph step limits; [Pydantic models](https://docs.pydantic.dev/latest/concepts/models/) for validation, extra fields and model-instance handling. Installed pinned packages and regression results above determine the behavior verified here.
+
+
+### Sprint 4A final acceptance review · 2026-12-22
+
+Reviewed the current uncommitted synthetic-only implementation on `feature/ai-agent-tools` against the Sprint 4A scope recorded above and the contributor, architecture and privacy requirements. The repository contains no separate Sprint 4A requirements document; this review uses the implementation scope and acceptance priorities explicitly supplied for this review. Inspected both tool and workflow modules, the offline demonstration, their regressions, the shared inference ledger, inherited deterministic intake/output policy, and the existing closed HTTP boundary.
+
+**Acceptance findings**
+
+- **Tool authorization:** dispatch resolves only the trusted registry; the catalog exposes only the trusted permission subset and runtime dispatch checks membership again before handler invocation. Unknown and denied tools terminate without retries. The synthetic interface has no account lookup or identity capability. Model-supplied subject, account, permission and budget fields fail envelope or argument validation. No backend or canonical-record access was added.
+- **Argument and result validation:** tagged selections reject extra fields, duplicate JSON keys, malformed or oversized replies and multiple selections. All four tools use strict bounded `recent_count` inputs with no extra arguments; booleans, strings and identity manipulation are rejected. Outputs are revalidated, including constructed model instances, before observations reach the model. Missing ends remain unknown. Duplicate detection uses validated arguments, including defaults.
+- **Bounded execution:** invocation-local model/tool counters, canonical duplicate detection, an independent graph recursion cap and an effective deadline bound the loop. The deadline is the smaller of the agent limit (at most two seconds) and the inference budget. Failure paths terminate with fixed fallback; no automatic repair, retry or alternate-provider dispatch occurs. Tests verify cooperative cancellation, swallowed cancellation, late synchronous results, caller cancellation and invocation isolation. Async cancellation cannot forcibly terminate noncooperative code; that existing documented limitation remains.
+- **Shared inference budget:** one `InferenceSession` covers every model iteration, including the final answer. Call, input/output/total-token, cost, unknown-usage reservation and duration controls do not reset after tool feedback. Focused shared-ledger and provider regressions passed. Budget admission still fails closed where adapters cannot supply required verified input bounds.
+- **Deterministic safety routing:** inherited intake rules run before model/tool selection; urgent routing wins over restricted text and works with zero calls and an elapsed tiny budget. Static and restricted routes also avoid inference. Final text passes the inherited deterministic output checks; model care/intent labels cannot override intake routing. These are the existing narrow synthetic rules, not qualified clinical validation.
+
+No confirmed defect was found and no source or test changes were required. The five offline scenarios reported by the user were also covered by the passing `test_offline_demonstrations` regression: history, unknown tool, identity manipulation, repeated tool and urgent routing. All executed inference used canned models or mocked transports; no live provider, deployment or paid service was used.
+
+**Actual verification** — Python 3.12 environment `/tmp/sakhi-sprint3e-QoDIBd`, commands run from `ai-service/`:
+
+| Command | Actual result |
+| --- | --- |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q tests/test_agent_tools.py tests/test_agent_experiment.py tests/test_inference.py tests/test_graph_experiment.py tests/test_delegation.py tests/test_multi_provider.py -o faulthandler_timeout=15` | **318 passed** in 4.17 s. Covers all 106 Sprint 4A tests plus focused inherited ledger, safety, authorization and provider regressions. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check .` | All checks passed. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff format --check app/agent_tools.py app/agent_experiment.py tests/test_agent_tools.py tests/test_agent_experiment.py demonstrate_agent.py` | All five files already formatted. |
+| `git diff --check` and `git diff --cached --check`; `git diff --no-index --check /dev/null <path>` for each of the five new Python files | Passed; new-file checks accepted status 0 or 1 only with empty diagnostics. |
+| `git diff --name-only`, `git ls-files --others --exclude-standard`, `git rev-parse HEAD feature/ai-multi-provider` | Scope remains the build log and five new AI files. HEAD and Sprint 3E ref both remain `81e1bb3cc2f620bd1af31f9f7ab6db94148e2b03`. |
+
+Reused the previously recorded **440 passed** full-suite baseline (4.82 s) and **2 passed** shared-contract baseline, as authorized, because this review required no source changes. Those are historical results, not newly rerun checks. Backend/database, live providers, real-model selection quality and qualified clinical validation were not assessed.
+
+**Commit readiness:** technically ready to prepare a Sprint 4A commit for review; the five new AI files are currently untracked and must be deliberately included with this build log. Joint Developer 2 review of architecture, security and safety and passing hosted CI remain required before merge under `AGENTS.md`; this acceptance review does not substitute for that independent review. HTTP agent integration and real-user clinical use remain outside this sprint. No commit, push or merge was performed.
