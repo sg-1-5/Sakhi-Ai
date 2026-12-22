@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import os
 import time
 import uuid
@@ -17,7 +19,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
 from app import routes_periods
-from app.auth import reset_auth_rate_limits
+from app.auth import (
+    SESSION_COOKIE,
+    csrf_for_session,
+    reset_auth_rate_limits,
+    token_hash,
+)
 from app.config import Settings, get_settings
 from app.consents import has_affirmative_consent
 from app.database import get_db
@@ -1294,6 +1301,268 @@ def test_consent_lock_timeout_rolls_back_and_recovers_connection_pool(
         lock_session.rollback()
         lock_session.close()
         app.dependency_overrides.clear()
+
+
+def test_cycle_history_pages_filters_and_current_record(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        cycle_history_cursor_keys_json=json.dumps(
+            {"v1": base64.urlsafe_b64encode(b"k" * 32).decode().rstrip("=")}
+        ),
+        cycle_history_active_key_id="v1",
+    )
+    account = new_account(f"history-{unique}@example.test")
+    other = new_account(f"other-history-{unique}@example.test")
+    session.add_all([account, other])
+    session.flush()
+    periods = [
+        Period(
+            account_id=account.id,
+            start_date=date(2020, 1, 1),
+            end_date=date(2020, 1, 3),
+            timezone="UTC",
+        ),
+        Period(
+            account_id=account.id,
+            start_date=date(2020, 3, 1),
+            end_date=date(2020, 3, 3),
+            timezone="UTC",
+        ),
+        Period(
+            account_id=account.id,
+            start_date=date(2020, 5, 1),
+            end_date=None,
+            timezone="UTC",
+        ),
+        Period(
+            account_id=other.id,
+            start_date=date(2020, 2, 1),
+            end_date=None,
+            timezone="UTC",
+        ),
+    ]
+    session.add_all(periods)
+    raw_token = f"synthetic-history-{unique}"
+    session.add(
+        DbSession(
+            account_id=account.id,
+            token_hash=token_hash(raw_token),
+            csrf_token_hash=token_hash(csrf_for_session(raw_token, settings)),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    session.commit()
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> None:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                client.cookies.set(SESSION_COOKIE, raw_token)
+                empty = await client.get(
+                    "/api/v1/cycles",
+                    params={"from_date": "2019-01-01", "through_date": "2019-12-31"},
+                )
+                assert empty.status_code == 200
+                assert empty.json() == {"items": [], "next_cursor": None}
+                assert empty.headers["cache-control"] == "no-store"
+
+                first = await client.get("/api/v1/cycles", params={"limit": 1})
+                assert first.status_code == 200
+                assert [item["start_date"] for item in first.json()["items"]] == [
+                    "2020-05-01"
+                ]
+                assert first.json()["items"][0]["end_date"] is None
+                cursor = first.json()["next_cursor"]
+                assert cursor and len(cursor) <= 512
+                second = await client.get(
+                    "/api/v1/cycles", params={"limit": 1, "cursor": cursor}
+                )
+                assert second.status_code == 200
+                assert [item["start_date"] for item in second.json()["items"]] == [
+                    "2020-03-01"
+                ]
+                third = await client.get(
+                    "/api/v1/cycles",
+                    params={"limit": 1, "cursor": second.json()["next_cursor"]},
+                )
+                assert third.status_code == 200
+                assert [item["start_date"] for item in third.json()["items"]] == [
+                    "2020-01-01"
+                ]
+                assert third.json()["next_cursor"] is None
+                assert all(
+                    response.headers["cache-control"] == "no-store"
+                    for response in (first, second, third)
+                )
+
+                boundary = await client.get(
+                    "/api/v1/cycles",
+                    params={"from_date": "2020-03-01", "through_date": "2020-05-01"},
+                )
+                assert boundary.status_code == 200
+                assert [item["start_date"] for item in boundary.json()["items"]] == [
+                    "2020-05-01",
+                    "2020-03-01",
+                ]
+                assert all(
+                    item["id"] != str(periods[3].id)
+                    for item in boundary.json()["items"]
+                )
+
+                for params in (
+                    {"from_date": "2020-02-30"},
+                    {"from_date": "2020-01-01T00:00:00Z"},
+                    {"from_date": "2020-05-01", "through_date": "2020-03-01"},
+                ):
+                    invalid = await client.get("/api/v1/cycles", params=params)
+                    assert invalid.status_code == 422
+                    assert invalid.headers["cache-control"] == "no-store"
+                    assert "2020" not in invalid.text
+
+                # A corrected record can move across a cursor boundary; pages are not snapshots.
+                with factory() as writer:
+                    current = writer.get(Period, periods[2].id)
+                    assert current is not None
+                    current.start_date = date(2020, 4, 1)
+                    current.revision += 1
+                    writer.commit()
+                moved = await client.get(
+                    "/api/v1/cycles", params={"limit": 1, "cursor": cursor}
+                )
+                assert moved.status_code == 200
+                assert [item["start_date"] for item in moved.json()["items"]] == [
+                    "2020-04-01"
+                ]
+        finally:
+            app.dependency_overrides.clear()
+
+    asyncio.run(exercise())
+
+
+def test_cycle_history_cursor_and_session_boundaries(session: Session) -> None:
+    unique = uuid.uuid4().hex
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        cycle_history_cursor_keys_json=json.dumps(
+            {"v1": base64.urlsafe_b64encode(b"k" * 32).decode().rstrip("=")}
+        ),
+        cycle_history_active_key_id="v1",
+    )
+    accounts = [
+        new_account(f"history-boundary-{i}-{unique}@example.test") for i in range(2)
+    ]
+    session.add_all(accounts)
+    session.flush()
+    session.add_all(
+        [
+            Period(
+                account_id=accounts[0].id,
+                start_date=date(2020, 1, 1),
+                end_date=date(2020, 1, 2),
+                timezone="UTC",
+            ),
+            Period(
+                account_id=accounts[0].id,
+                start_date=date(2020, 3, 1),
+                end_date=None,
+                timezone="UTC",
+            ),
+        ]
+    )
+    tokens = [f"synthetic-history-boundary-{i}-{unique}" for i in range(2)]
+    db_sessions = [
+        DbSession(
+            account_id=account.id,
+            token_hash=token_hash(token),
+            csrf_token_hash=token_hash(csrf_for_session(token, settings)),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        for account, token in zip(accounts, tokens, strict=True)
+    ]
+    session.add_all(db_sessions)
+    session.commit()
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        request_session = factory()
+        try:
+            yield request_session
+        finally:
+            request_session.close()
+
+    async def exercise() -> None:
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            async with (
+                AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as owner,
+                AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as foreign,
+                AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as anonymous,
+            ):
+                owner.cookies.set(SESSION_COOKIE, tokens[0])
+                foreign.cookies.set(SESSION_COOKIE, tokens[1])
+                unauthenticated = await anonymous.get("/api/v1/cycles")
+                assert unauthenticated.status_code == 401
+                assert unauthenticated.headers["cache-control"] == "no-store"
+                first = await owner.get("/api/v1/cycles", params={"limit": 1})
+                assert first.status_code == 200
+                cursor = first.json()["next_cursor"]
+                assert cursor is not None
+                changed = cursor[:-1] + ("A" if cursor[-1] != "A" else "B")
+                for client, params in (
+                    (owner, {"limit": 1, "cursor": changed}),
+                    (owner, {"limit": 2, "cursor": cursor}),
+                    (owner, {"limit": 1, "cursor": cursor, "from_date": "2020-01-01"}),
+                    (owner, {"limit": 1, "cursor": "x" * 513}),
+                    (foreign, {"limit": 1, "cursor": cursor}),
+                ):
+                    invalid = await client.get("/api/v1/cycles", params=params)
+                    assert invalid.status_code == 422
+                    assert invalid.headers["cache-control"] == "no-store"
+                    assert cursor not in invalid.text
+                own_empty = await foreign.get("/api/v1/cycles")
+                assert own_empty.status_code == 200
+                assert own_empty.json()["items"] == []
+                with factory() as writer:
+                    current = writer.get(DbSession, db_sessions[0].id)
+                    assert current is not None
+                    current.revoked_at = datetime.now(UTC)
+                    writer.commit()
+                revoked = await owner.get("/api/v1/cycles")
+                assert revoked.status_code == 401
+                assert revoked.headers["cache-control"] == "no-store"
+                with factory() as writer:
+                    current = writer.get(DbSession, db_sessions[1].id)
+                    assert current is not None
+                    current.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                    writer.commit()
+                expired = await foreign.get("/api/v1/cycles")
+                assert expired.status_code == 401
+                assert expired.headers["cache-control"] == "no-store"
+        finally:
+            app.dependency_overrides.clear()
+
+    asyncio.run(exercise())
 
 
 def test_period_routes_are_owned_idempotent_and_constraint_safe(
