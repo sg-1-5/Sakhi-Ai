@@ -46,6 +46,16 @@ class BleedingObservation(AnalyticsModel):
 
     @model_validator(mode="after")
     def valid_window(self) -> "BleedingObservation":
+        if all(
+            value is None
+            for value in (
+                self.flow,
+                self.overflow,
+                self.leakage_count,
+                self.product_change_count,
+            )
+        ):
+            raise ValueError("bleeding observations require a reported measure")
         if (self.window_start_minute is None) != (self.observation_minutes is None):
             raise ValueError("window start and duration must be supplied together")
         if self.product_change_count is not None and self.observation_minutes is None:
@@ -273,11 +283,17 @@ def analyze_symptoms(history: SyntheticSymptomHistory) -> SymptomAnalyticsResult
             )
         )
         if scores:
-            latest = scores[-1]
-            previous = next(
-                (item for item in reversed(scores[:-1]) if item.day < latest.day), None
+            latest_day = scores[-1].day
+            latest_day_scores = [item for item in scores if item.day == latest_day]
+            prior_days = sorted({item.day for item in scores if item.day < latest_day})
+            previous_day_scores = (
+                [item for item in scores if item.day == prior_days[-1]]
+                if prior_days
+                else []
             )
-            if previous is not None:
+            if len(latest_day_scores) == len(previous_day_scores) == 1:
+                latest = latest_day_scores[0]
+                previous = previous_day_scores[0]
                 comparisons.append(
                     SymptomComparison(
                         kind=kind,
@@ -355,6 +371,8 @@ def analyze_bleeding(history: SyntheticBleedingHistory) -> BleedingAnalyticsResu
         if current.product_change_count is None:
             continue
         if current.product_type is None or current.observation_minutes is None:
+            continue
+        if current.product_type == "other":
             continue
         candidate_count += 1
         prior_matches = [

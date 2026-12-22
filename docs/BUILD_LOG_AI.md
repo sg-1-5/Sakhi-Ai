@@ -46,6 +46,21 @@ The focused review found two confirmed defects. First, `window_start_minute` is 
 
 Acceptance review preserves the existing distinctions for missing, zero, false and explicit unknown; typed counts and entry-based denominators; exact-duration/product-type comparison compatibility; deterministic nonclinical rendering; permission checks; urgent-first routing; shared inference budgets; deadline fallback; and synthetic-only data. No commit, push or merge was performed.
 
+### PR #18 review findings · 2026-12-23
+
+Addressed three review findings in the Sprint 4D AI analytics. `BleedingObservation` now rejects a record when flow, overflow, leakage count and product-change count are all absent; product type/window metadata alone does not count as a reported measure. Symptom comparisons are withheld if either the latest scored date or the immediately preceding scored date has multiple severity reports, since date-only ordering cannot identify a unique score. Product-change comparisons exclude `product_type="other"`, while those submitted counts remain included in overall product-change coverage.
+
+Added focused regressions for each case and retained the existing exact-duration, non-overlap, missing-value, zero and false behavior. No backend or shared contract changed. The Sprint 5A worktree was not modified. No commit, push or merge was performed.
+
+| Actual command/check | Result |
+| --- | --- |
+| AI focused: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_symptom_analytics.py` | **35 passed** in 1.14 s. |
+| Full AI suite: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` | **557 passed** in 6.05 s. |
+| Root contracts: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` | **3 passed** in 0.028 s. |
+| AI Ruff: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` | All checks passed. |
+| AI format: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff format --check --no-cache app/symptom_analytics.py tests/test_symptom_analytics.py` | Both files already formatted. |
+| Root `git diff --check` and `git diff --cached --check` | Passed with no whitespace diagnostics. |
+
 ## Sprint 4C · Synthetic cycle-history-to-analytics adapter · 2026-12-22
 
 Created `feature/ai-history-adapter` in a separate `/home/devkhunger/Sakhi-Ai-Sprint-4C` worktree from `origin/develop` at `7e4621b`. Fetched `origin` and confirmed `7e4621b` is GitHub's merge commit for PR #15, with the Sprint 4B analytics implementation in its tree. The original Sprint 4B worktree and branch remain at `d8f6fa2`; their tracked working tree was clean before the new worktree was created. Read the contributor instructions, this build log, ADR-009, the merged cycle-history schema and contract description, and the Sprint 4A/4B tool and analytics implementations.

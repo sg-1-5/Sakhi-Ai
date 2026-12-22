@@ -61,6 +61,17 @@ def test_empty_symptoms_have_zero_denominators_and_no_comparison():
     assert all(item.report_denominator == 0 for item in result.kind_summaries)
 
 
+def test_same_day_latest_severity_comparison_is_withheld_when_order_is_ambiguous():
+    history = SyntheticSymptomHistory(
+        observations=(
+            SymptomObservation(day=date(2026, 1, 1), kind="pain", severity=2),
+            SymptomObservation(day=date(2026, 1, 2), kind="pain", severity=4),
+            SymptomObservation(day=date(2026, 1, 2), kind="pain", severity=7),
+        )
+    )
+    assert analyze_symptoms(history).comparisons == ()
+
+
 @pytest.mark.parametrize(
     "rows",
     [
@@ -87,7 +98,6 @@ def test_bleeding_coverage_distinguishes_missing_unknown_zero_and_false():
             BleedingObservation(
                 day=date(2026, 1, 2), flow="light", overflow=True, leakage_count=2
             ),
-            BleedingObservation(day=date(2026, 1, 3)),
         )
     )
     result = analyze_bleeding(history)
@@ -95,20 +105,16 @@ def test_bleeding_coverage_distinguishes_missing_unknown_zero_and_false():
         result.flow_reported_count,
         result.flow_missing_count,
         result.flow_denominator,
-    ) == (
-        2,
-        1,
-        3,
-    )
+    ) == (2, 0, 2)
     flow = {item.value: item.count for item in result.flow_values}
     assert flow["unknown"] == flow["light"] == 1
     assert (result.overflow_true_count, result.overflow_false_count) == (1, 1)
-    assert result.overflow_missing_count == 1
+    assert result.overflow_missing_count == 0
     assert [(item.value, item.count) for item in result.leakage_values] == [
         (0, 1),
         (2, 1),
     ]
-    assert (result.leakage_known_count, result.leakage_missing_count) == (2, 1)
+    assert (result.leakage_known_count, result.leakage_missing_count) == (2, 0)
     rendered = render_bleeding(result)
     assert "Explicit 'unknown' is a reported category" in rendered
     assert "false 1" in rendered
@@ -167,6 +173,11 @@ def test_bleeding_validation_rejects_invalid_categories_types_ranges_and_notes(f
         BleedingObservation(day=date(2026, 1, 1), **fields)
 
 
+def test_bleeding_observation_requires_at_least_one_reported_measure():
+    with pytest.raises(ValidationError, match="reported measure"):
+        BleedingObservation(day=date(2026, 1, 1))
+
+
 def test_product_and_leakage_comparisons_match_type_duration_and_disjoint_windows():
     day1, day2 = date(2026, 1, 1), date(2026, 1, 2)
     history = SyntheticBleedingHistory(
@@ -208,6 +219,32 @@ def test_product_and_leakage_comparisons_match_type_duration_and_disjoint_window
     assert result.product_comparisons[0].current_count == 0
     assert result.product_comparisons[0].previous_count == 2
     assert result.product_comparisons[0].observation_minutes == 60
+
+
+def test_other_product_type_is_not_used_for_compatible_comparison():
+    day1, day2 = date(2026, 1, 1), date(2026, 1, 2)
+    history = SyntheticBleedingHistory(
+        observations=(
+            BleedingObservation(
+                day=day1,
+                product_type="other",
+                product_change_count=2,
+                window_start_minute=minute(day1, 60),
+                observation_minutes=60,
+            ),
+            BleedingObservation(
+                day=day2,
+                product_type="other",
+                product_change_count=3,
+                window_start_minute=minute(day2, 60),
+                observation_minutes=60,
+            ),
+        )
+    )
+    result = analyze_bleeding(history)
+    assert result.product_change_known_count == 2
+    assert result.product_comparison_candidate_count == 0
+    assert result.product_comparisons == ()
 
 
 def test_overlapping_windows_are_never_compared_or_combined():
@@ -271,7 +308,10 @@ def test_bleeding_validation_rejects_out_of_order_records_and_windows():
     day1, day2 = date(2026, 1, 1), date(2026, 1, 2)
     with pytest.raises(ValidationError):
         SyntheticBleedingHistory(
-            observations=(BleedingObservation(day=day2), BleedingObservation(day=day1))
+            observations=(
+                BleedingObservation(day=day2, flow="light"),
+                BleedingObservation(day=day1, flow="light"),
+            )
         )
     with pytest.raises(ValidationError):
         SyntheticBleedingHistory(
