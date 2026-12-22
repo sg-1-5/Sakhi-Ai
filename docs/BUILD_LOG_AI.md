@@ -1,5 +1,48 @@
 # AI build log
 
+## Sprint 4C · Synthetic cycle-history-to-analytics adapter · 2026-12-22
+
+Created `feature/ai-history-adapter` in a separate `/home/devkhunger/Sakhi-Ai-Sprint-4C` worktree from `origin/develop` at `7e4621b`. Fetched `origin` and confirmed `7e4621b` is GitHub's merge commit for PR #15, with the Sprint 4B analytics implementation in its tree. The original Sprint 4B worktree and branch remain at `d8f6fa2`; their tracked working tree was clean before the new worktree was created. Read the contributor instructions, this build log, ADR-009, the merged cycle-history schema and contract description, and the Sprint 4A/4B tool and analytics implementations.
+
+Added [the adapter](../ai-service/app/history_adapter.py), page-bound analytics registry, focused tests and an offline demo. `SyntheticCycleHistoryPage` validates the contract's `items` and `next_cursor` shape and each full `Period` shape (`id`, required `start_date`, nullable `end_date`, `timezone`, `source`, and positive `revision`), plus an explicit adapter-only `provenance="synthetic_fixture"` marker. This marker is not part of the shared contract and does not authenticate or authorize a real source. The public cycle-history endpoint, backend, shared contracts, consent policy and HTTP route remain untouched.
+
+The caller supplies pages in cursor traversal order, newest page first, and supplies `as_of` as an application-owned `date` argument. A model can choose only the existing `recent_count` from 1 to 12 through the normal analytics tool schema; it cannot choose pages, identity, cursor or clock. Page items are checked for descending `(start_date, id)` order across page boundaries. The adapter deduplicates exactly identical repeated IDs, which can occur when non-snapshot pages shift; a repeated ID whose fields or revision differ is rejected. Any ordering violation is rejected before analytics. It selects at most the newest requested unique rows, reverses only that selection to chronological order, and passes only `start_date` and nullable `end_date` plus trusted `as_of` into `SyntheticHistory`. IDs, cursor, timezone, source and revision are not present in analytics evidence or model-facing output. A null end remains null and is reported by the existing analytics as unknown.
+
+An empty page set or empty pages produce an explicit `empty` adapter status and a valid empty analytics result. Contract-invalid records (including a missing required start) produce `invalid_page`; a null end is valid and incomplete. Inconsistent order and conflicting duplicate IDs fail closed and produce no analytics result. Distinct IDs with the same start date remain for the analytics engine to report as duplicate starts. The adapter does not merge page sets across calls, refetch, retry, or claim snapshot consistency. If a record is repeated identically between pages it is counted once; if a repeated record changed revision or fields, the operation is rejected and must be restarted by its trusted caller from a fresh traversal. Insertions/deletions that do not create a detectable repeat or ordering conflict can still cause omissions; because pages are not a frozen snapshot, analytics describe only the selected observations actually received, not a complete or consistent database view. The adapter has no network, database, persistent-memory or identity capability.
+
+`synthetic_page_analytics_registry` binds validated pages and trusted `as_of` to the existing `SyntheticToolWorkflow`. It uses the same tool permission check, deterministic urgent/restricted routing, output policy, trusted renderer and shared invocation inference ledger. It does not alter the default mock provider, signed HTTP route or existing deadline. This seam is only an offline synthetic demonstration; real history retrieval and any consent, delegation or tool grant require the separate joint decisions described by ADR-009.
+
+### Sprint 4C verification
+
+Commands are run with `/tmp/sakhi-sprint3e-QoDIBd` from the AI service or repository root as indicated. No dependencies were installed or changed.
+
+| Command | Actual result |
+| --- | --- |
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_history_adapter.py` | **13 passed**. Covers multi-page selection, 12-record cap, boundary count, empty pages, missing-start validation, nullable ends, invalid ordering, identical and conflicting duplicates, strict count/as-of inputs, permissions, urgent routing and shared-budget exhaustion. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` from `ai-service/` | **520 passed** in 7.90 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` from `ai-service/` | All checks passed. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff format --check --no-cache app/history_adapter.py app/analytics_tools.py tests/test_history_adapter.py demonstrate_history_adapter.py` from `ai-service/` | All four files already formatted after formatting. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` from repository root | **3 passed** in 0.031 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m pip --no-cache-dir check` from repository root | No broken requirements found. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning demonstrate_history_adapter.py` from `ai-service/` | All four offline scenarios completed with expected ready, empty, duplicate and rejected outcomes; no network clients. |
+| `git diff --check` from the Sprint 4C worktree | Passed. `git status --short --branch` shows only the five intended AI/build-log paths modified or untracked; branch is `feature/ai-history-adapter` at base `7e4621b`, ahead/behind `origin/develop` by 0/0. Existing Sprint 4B worktree remains on `feature/ai-cycle-analytics` at `d8f6fa2`. |
+
+No commit, push, merge, paid call or live provider was used. Developer 2's joint architecture/security/safety review remains needed before any real history integration. The pagination behavior does not establish a snapshot, and the synthetic marker is not a real authorization mechanism. Qualified clinical review remains outside this engineering adapter.
+
+### PR #16 review follow-up · 2026-12-22
+
+Addressed Person 2's finding that de-duplication could hide a descending-order violation in the raw cursor traversal. The adapter now validates every adjacent raw item across all supplied pages before removing identical repeated IDs. An identical page-boundary repeat remains valid when raw traversal is newest-first; a conflicting repeat still fails closed. Added regressions for the reported `[March, February]` then `[March, January]` sequence, a valid repeated February boundary, and the existing conflicting-repeat and correctly ordered traversal cases. The adapter remains offline and explicitly synthetic-only; no source outside the adapter, its tests, and this log changed.
+
+| Check | Actual result |
+| --- | --- |
+| Focused `tests/test_history_adapter.py` with Python 3.12, deprecation warnings as errors, and pytest cache disabled | **15 passed** in 0.90 s. |
+| Full AI suite with the same Python/pytest options | **522 passed** in 7.55 s. |
+| Shared contract tests: `python -m unittest discover -s contracts -v` | **3 passed** in 0.028 s. |
+| AI Ruff: `python -m ruff check --no-cache .` | All checks passed. |
+| `git diff --check` from the repository root | Passed. |
+
+No commit, push or merge was performed. These checks use synthetic/offline tests and do not authorize real health records or alter the consent, delegation, contract or HTTP integration boundaries.
+
 ## Sprint 4B · Deterministic synthetic cycle analytics · 2026-12-22
 
 Implemented the explicitly authorized Sprint 4B on `feature/ai-cycle-analytics`, starting at `419e5e8` (the committed Sprint 4A baseline). Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, architecture/privacy/contracts guidance, the prior AI build log, Sprint 4A tools and workflow, inference ledger, schemas, safety policy, tests and offline demo. The older Phase 1/task-board gates remain historical; this work follows the user's explicit Sprint 4B authorization. During PR preparation on 2026-12-22, confirmed the worktree was clean, fetched `origin/develop` at `9c1053b`, and merged it locally with `bb5f165` without conflicts. No commit or push, dependency installation, paid call or deployment was performed.
