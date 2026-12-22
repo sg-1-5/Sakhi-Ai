@@ -29,6 +29,20 @@ Commands are run with `/tmp/sakhi-sprint3e-QoDIBd` from the AI service or reposi
 
 No commit, push, merge, paid call or live provider was used. Developer 2's joint architecture/security/safety review remains needed before any real history integration. The pagination behavior does not establish a snapshot, and the synthetic marker is not a real authorization mechanism. Qualified clinical review remains outside this engineering adapter.
 
+### PR #16 review follow-up · 2026-12-22
+
+Addressed Person 2's finding that de-duplication could hide a descending-order violation in the raw cursor traversal. The adapter now validates every adjacent raw item across all supplied pages before removing identical repeated IDs. An identical page-boundary repeat remains valid when raw traversal is newest-first; a conflicting repeat still fails closed. Added regressions for the reported `[March, February]` then `[March, January]` sequence, a valid repeated February boundary, and the existing conflicting-repeat and correctly ordered traversal cases. The adapter remains offline and explicitly synthetic-only; no source outside the adapter, its tests, and this log changed.
+
+| Check | Actual result |
+| --- | --- |
+| Focused `tests/test_history_adapter.py` with Python 3.12, deprecation warnings as errors, and pytest cache disabled | **15 passed** in 0.90 s. |
+| Full AI suite with the same Python/pytest options | **522 passed** in 7.55 s. |
+| Shared contract tests: `python -m unittest discover -s contracts -v` | **3 passed** in 0.028 s. |
+| AI Ruff: `python -m ruff check --no-cache .` | All checks passed. |
+| `git diff --check` from the repository root | Passed. |
+
+No commit, push or merge was performed. These checks use synthetic/offline tests and do not authorize real health records or alter the consent, delegation, contract or HTTP integration boundaries.
+
 ## Sprint 4B · Deterministic synthetic cycle analytics · 2026-12-22
 
 Implemented the explicitly authorized Sprint 4B on `feature/ai-cycle-analytics`, starting at `419e5e8` (the committed Sprint 4A baseline). Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, architecture/privacy/contracts guidance, the prior AI build log, Sprint 4A tools and workflow, inference ledger, schemas, safety policy, tests and offline demo. The older Phase 1/task-board gates remain historical; this work follows the user's explicit Sprint 4B authorization. During PR preparation on 2026-12-22, confirmed the worktree was clean, fetched `origin/develop` at `9c1053b`, and merged it locally with `bb5f165` without conflicts. No commit or push, dependency installation, paid call or deployment was performed.

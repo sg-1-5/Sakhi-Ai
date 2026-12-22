@@ -93,6 +93,19 @@ def test_page_order_violation_fails_closed():
     assert result.analytics is None
 
 
+def test_raw_page_order_violation_is_not_hidden_by_identical_repeat():
+    march = period(date(2025, 3, 1), id_num=3)
+    february = period(date(2025, 2, 1), id_num=2)
+    january = period(date(2025, 1, 1), id_num=1)
+    result = adapt_synthetic_pages(
+        [page([march, february]), page([march, january])],
+        as_of=date(2026, 1, 1),
+    )
+    assert result.status == "rejected"
+    assert result.issues[0].code == "invalid_ordering"
+    assert result.analytics is None
+
+
 def test_identical_duplicate_across_mutable_pages_is_counted_and_removed():
     repeated = period(date(2025, 2, 1), id_num=2)
     result = adapt_synthetic_pages(
@@ -103,6 +116,20 @@ def test_identical_duplicate_across_mutable_pages_is_counted_and_removed():
     assert result.duplicate_count == 1
     assert result.selected_count == 2
     assert result.analytics.intervals_days == (31,)
+
+
+def test_correctly_ordered_pages_accept_identical_boundary_repeat():
+    march = period(date(2025, 3, 1), id_num=3)
+    february = period(date(2025, 2, 1), id_num=2)
+    january = period(date(2025, 1, 1), id_num=1)
+    result = adapt_synthetic_pages(
+        [page([march, february]), page([february, january])],
+        as_of=date(2026, 1, 1),
+    )
+    assert result.status == "ready"
+    assert result.duplicate_count == 1
+    assert result.selected_count == 3
+    assert result.analytics.intervals_days == (31, 28)
 
 
 def test_revised_duplicate_between_pages_is_rejected():

@@ -85,6 +85,18 @@ def adapt_synthetic_pages(
                 analytics=None,
             )
 
+    # Validate the backend's raw traversal before removing repeats. Otherwise a
+    # repeat can hide a page-boundary regression (for example Mar, Feb / Mar, Jan).
+    traversed = [item for page in checked_pages for item in page.items]
+    if any(_period_key(left) < _period_key(right) for left, right in pairwise(traversed)):
+        return HistoryAdapterResult(
+            status="rejected",
+            selected_count=0,
+            duplicate_count=0,
+            issues=(AdapterIssue(code="invalid_ordering"),),
+            analytics=None,
+        )
+
     unique: list[SyntheticPeriod] = []
     by_id: dict[UUID, SyntheticPeriod] = {}
     duplicate_count = 0
@@ -108,15 +120,6 @@ def adapt_synthetic_pages(
                 continue
             by_id[item.id] = item
             unique.append(item)
-
-    if any(_period_key(left) < _period_key(right) for left, right in pairwise(unique)):
-        return HistoryAdapterResult(
-            status="rejected",
-            selected_count=0,
-            duplicate_count=duplicate_count,
-            issues=(AdapterIssue(code="invalid_ordering"),),
-            analytics=None,
-        )
 
     selected = unique[:requested_count]
     analytics = analyze_cycles(
