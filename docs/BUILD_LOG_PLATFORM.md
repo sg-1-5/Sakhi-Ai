@@ -447,3 +447,63 @@ The `cycleHistory` OpenAPI operation now declares a required `Cache-Control: no-
 | `git diff --check` | Passed before this log update; final whitespace check follows. |
 
 No endpoint implementation, AI access, commit, push or merge was performed in this worktree. The exact shared contract still awaits Person 1's re-review.
+
+## Sprint 2D cycle-history API draft — 2026-12-22
+
+On `feature/platform-cycle-history-api` at parent `d51c840`, added a draft synchronous `GET /api/v1/cycles` route using the proposed contract. The route derives the account from the verified session, predicates every period query by that account, applies inclusive `start_date` bounds, and orders by `(start_date DESC, id DESC)` with a `limit + 1` keyset lookup. It returns ongoing records with null end dates. Query, cursor, and authentication failures use sanitized error envelopes and `Cache-Control: no-store`. It does not expose an AI route or database connection to the AI service.
+
+The cursor uses AES-GCM with a random nonce, authenticated account/filter/effective-page-size bindings, and a domain-separated subkey derived from `AUTH_SECRET_KEY`. This hides the record position and dates from the client. Rotation of the root auth key invalidates outstanding cursors; independent cursor-key rotation is not implemented in this draft and needs review before deployment. A Uvicorn access-log filter removes the history query string so filter dates and cursors are not written to that logger. Reverse proxies and other access logs also need query-string redaction before public use. Pages are not snapshots, and a changed observation may reappear after a cursor boundary.
+
+Used a uniquely named disposable PostgreSQL 16 container bound to loopback, with synthetic migration and restricted runtime roles and a database ending in `_test`. The existing development database and volumes were untouched. No migration or shared contract file changed. The proposed contract PR is still awaiting exact-contract review, so the route remains a draft.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m pytest -q tests/test_database.py -k cycle_history` with disposable restricted PostgreSQL | 2 passed, 29 deselected, 0 failed. |
+| `python -m pytest -q tests` with the same disposable PostgreSQL | 48 passed, 0 failed, 0 skipped, including 31 database and 17 host tests. |
+| `python -m pytest -q tests/test_auth_primitives.py -k history_access_log` | 1 passed, 14 deselected. |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed. |
+| `python -m ruff check app tests` and changed-file `ruff format --check` | Passed; 6 changed Python files formatted. |
+| `python -m pip check` | Passed; no broken requirements. |
+| `git diff --check` | Passed. |
+
+The database tests cover empty and multiple pages, inclusive boundaries, nullable current record, tampered and mismatched cursors, wrong-account isolation, revoked and expired sessions, sanitized failures, no-store headers and a correction between page requests. Contract review and operational query-log redaction remain predeployment requirements.
+
+## Sprint 2D API integration preparation — 2026-12-22
+
+Fetched `origin/develop` at `7e4621b`; the final PR #13 merge (`e4b53ca`) is an ancestor. The original `feature/platform-cycle-history-api` checkout remains uncommitted and untouched. After verifying all five tracked draft edits and three new backend files existed, created a detached, separate worktree from latest develop and copied only the seven backend draft files. Appended the draft build-log entry after develop's PR #13 log without replacing merged history. No backend or shared-contract file on develop was overwritten; this worktree is an uncommitted review artifact.
+
+Reconciled the route with the final `cycleHistory` contract. Every period query uses the verified session account; inclusive strict start-date filters, descending `(start_date, id)` keyset order, encrypted account/filter/limit-bound cursors, nullable end dates, sanitized validation/auth errors and `no-store` responses remain intact. Added a focused database/pool failure path in the history route: rollback, invalidate the session if rollback fails, return sanitized `503 service_unavailable` with `Retry-After: 1`; the existing request-scoped database dependency closes the session. Added a backend exception handler for database failures during authentication before the route executes, with the same sanitized 503 and no-store header. Synthetic regressions cover query failure, pool timeout, rollback failure and the authentication error envelope. No database details are returned.
+
+Logging review: the route does not log health data; the Uvicorn access-log filter strips `/api/v1/cycles` query strings and has a focused regression. No backend tracing exporter is configured in this tree. This filter does not control reverse-proxy access logs, gateway telemetry, APM, infrastructure traces or other URL collectors. Deployment must redact sensitive query values and health data at each of those layers before exposure; this cannot be verified locally.
+
+Cursor-key decision remains open. The draft derives a distinct AES-GCM subkey from `AUTH_SECRET_KEY` with domain separation, but rotating that root key invalidates every outstanding cursor. It does **not** implement independent cursor-key rotation or a key ring, so it does not fully establish the final contract's key-rotation behavior. Joint options are: (1) approve a dedicated cursor key ring with key IDs and a bounded old-key acceptance period, or (2) explicitly approve cursor invalidation on root-key rotation and amend the contract's rotation language. No option was chosen or implemented here.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused host database-failure/access-log regressions | 6 passed, 14 deselected, 0 failed. |
+| `python -m pytest -q tests -p no:cacheprovider` with disposable restricted-role PostgreSQL | 53 passed, 0 failed, 0 skipped. |
+| `python -m unittest discover -s contracts -v` on merged contract | 3 passed, 0 failed. |
+| Backend `python -m ruff check app tests` and six-file format check | Passed. |
+| `python -m pip check` | Passed; no broken requirements. |
+| `git diff --check` | Passed before this log update; final check follows. |
+
+The PostgreSQL 16 container used a unique name, loopback-only host port, synthetic credentials and a disposable `_test` database. Existing development databases and volumes were not touched. No AI access, commit, push or merge was performed. Deployment telemetry and cursor-key rotation remain review gates.
+
+## Sprint 2D cursor-key rotation — 2026-12-22
+
+The approved dedicated cursor key-ring policy is implemented in the isolated integration worktree. `CYCLE_HISTORY_CURSOR_KEYS_JSON` is a private JSON object mapping up to four ASCII key IDs (1–16 letters, digits, `_` or `-`) to independent 32-byte random AES keys encoded as canonical, unpadded base64url. `CYCLE_HISTORY_ACTIVE_KEY_ID` identifies the only issuance key. `CYCLE_HISTORY_CURSOR_TTL_SECONDS` defaults to 3600 and is bounded to 1–86400. Keys are independent of `AUTH_SECRET_KEY`; no key material belongs in source, logs or the build log. A missing or invalid key ring fails closed with a sanitized configuration error when history tries to issue a cursor. Malformed configuration fails Settings validation. The cursor contains an authenticated issuance time and key ID; AES-GCM authenticates the ID, account, normalized filters, page size and keyset position. Unknown, retired, expired and tampered tokens return the same sanitized cursor error. Pre-release version-1 draft cursors are rejected.
+
+Rotation order: (1) securely generate a new 32-byte key, (2) distribute it to every backend replica while retaining the old active ID, (3) switch the active ID on all replicas, (4) keep the previous key readable for at least one full configured cursor lifetime after the *last* old-key issuance, then (5) remove it. Synchronize backend clocks. Early retirement deliberately invalidates outstanding cursors. Configure identical key rings and TTLs on all replicas; do not place the JSON in committed files. `.env.example` lists names only, and Compose forwards private values to the backend.
+
+The route's Uvicorn access-log filter redacts cycle-history query strings, but deployment proxy logs, gateways, APM, traces and metrics are outside local enforcement. Before public deployment, verify at each telemetry layer that health data, dates and cursor query values are absent. This remains unverified here. AI access to records remains disabled.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m pytest -q tests/test_cycle_history_cursor.py -p no:cacheprovider` | 3 passed, 0 failed, 0 skipped. |
+| `python -m pytest -q tests -p no:cacheprovider` with disposable restricted-role PostgreSQL | 56 passed, 0 failed, 0 skipped. |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed. |
+| Backend Ruff check and changed-file format check | Passed after formatting. |
+| `docker compose config --quiet` with synthetic values | Passed. |
+| `git diff --check` | Passed. |
+
+The restricted-role suite was rerun after the final configuration validation changes: **56 passed, 0 failed, 0 skipped**. It used only a uniquely named disposable PostgreSQL 16 container and synthetic credentials; the container was removed after verification. The original uncommitted draft checkout and all development databases remain untouched. No commit, push or merge was performed.
