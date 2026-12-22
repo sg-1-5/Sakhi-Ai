@@ -1,5 +1,54 @@
 # AI build log
 
+### Sprint 5B · Multilingual semantic retrieval experiment · 2026-12-23
+
+Implemented on `feature/ai-semantic-retrieval`, fast-forwarded to `origin/develop` at `0f8b38b` (`Merge pull request #19`). Confirmed that Sprint 5A is present, but its later PR #19 fixes from `39f8f31` were absent from the merge tree. Carried those fixes into this worktree: rejected review statuses cannot pass `allow_unreviewed`; publisher/version metadata is base64 encoded; abstention answers are application-owned with no citations; and grounded-answer validation uses only context passages that fit the bounded prompt. Context framing reduces delimiter ambiguity but cannot eliminate every prompt injection.
+
+Added `SentenceTransformerEmbeddingProvider` as a lazy optional CPU adapter. It requires an absolute local path ending in the pinned snapshot SHA, loads only local files, disables remote code, applies a bounded batch, uses E5's separate query/passage prefixes, and validates 384-dimensional finite unit vectors. No provider is instantiated at service startup. Following user approval, downloaded the two pinned model safetensors and required config/tokenizer files into `/tmp/sakhi-5b-semantic-models`; no model files or caches entered Git. The isolated `/tmp/sakhi-5b-semantic-venv` now has Sentence Transformers 6.3.0, Transformers 5.27.1, Hub 2.8.0, NumPy 2.5.5, scikit-learn 1.10.0, SciPy 1.18.1 and PyTorch 2.16.0+cpu. The default package-index PyTorch wheel started resolving NVIDIA CUDA dependencies, so that install was interrupted and PyTorch's official CPU wheel index was used instead. CUDA reports unavailable and `pip check` passes. `InMemoryKnowledgeIndex` uses explicit batch passage embedding when available, document-level deduplication for keyword and semantic retrieval, and reciprocal-rank fusion for hybrid retrieval. An index without an embedder remains keyword-only and raises for semantic search; the deterministic hash embedder is retained for tests only. The synthetic RAG registry exposes a trusted selected retrieval method and configurable minimum score.
+
+Added invented English, Hindi and Hinglish fixtures, multilingual retrieval metrics (Precision@k, Recall@k, MRR, nDCG@k and irrelevant-query abstention), and a CPU benchmark path for query latency, throughput, index construction/passage throughput and process RSS. The build log and `ai-service/SEMANTIC_RETRIEVAL_SPRINT_5B.md` record candidate model licenses, immutable revisions, safetensors sizes and limitations. MiniLM is Apache-2.0 at `e8f8c211226b894fcb81acc59f3b34ba3efd5f42`, and E5-small is MIT at `614241f622f53c4eeff9890bdc4f31cfecc418b3`; both expose 384-dimensional vectors. The model repositories are much larger because they contain alternate framework/optimized artifacts; the safetensors files are about 471 MB each.
+
+Measured both models in separate fresh CPU processes, with Hub and Transformers offline mode, one PyTorch thread, 9 synthetic documents, 12 synthetic queries, three warmup queries per retrieval method and 60 timed warm queries per method. Hardware was AMD Ryzen 5 7530U, x86_64 Linux. Cold-load time includes model loading and indexing nine passages; the OS file cache may already contain downloaded data. RSS is process peak and includes Python/PyTorch.
+
+| Model/method | Threshold | P@3 | R@3 | MRR | nDCG@3 | Irrelevant abstention accuracy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Keyword baseline | 0.15 | 0.3333 | 1.0000 | 0.8889 | 0.9180 | 1.0000 |
+| MiniLM semantic | 0.15 / 0.5 | 0.3333 | 1.0000 | 0.8148 | 0.8624 | 1.0000 |
+| MiniLM hybrid | 0.15 | 0.3333 | 1.0000 | 0.9444 | 0.9590 | 0.0000 |
+| MiniLM hybrid | 0.5 | 0.3333 | 1.0000 | 0.9444 | 0.9590 | 1.0000 |
+| E5 semantic | 0.15 / 0.5 / 0.7 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 |
+| E5 hybrid | 0.15 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 |
+| E5 hybrid | 0.5 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+
+Recall@3 was 1.0 in English, Hindi and Hinglish. Hybrid per-language MRR was **1.0 / 1.0 / 0.8333** (MiniLM) and **1.0 / 1.0 / 1.0** (E5). At threshold 0.5, both hybrid methods retained all relevant cases and abstained on all three irrelevant cases; E5 semantic-only did not abstain on irrelevant cases, even at threshold 0.7.
+
+| Model | Cold load + index | Passage/s | First semantic query | Warm semantic mean / p95 / qps | Warm hybrid mean / p95 / qps | Peak RSS / delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MiniLM | 8.40 s | 1.07 | 29.72 ms | 31.68 / 39.80 ms / 31.56 | 31.51 / 37.59 ms / 31.74 | 824.97 / 592.89 MB |
+| E5-small | 9.90 s | 0.91 | 34.00 ms | 35.81 / 40.93 ms / 27.92 | 34.46 / 38.17 ms / 29.02 | 864.20 / 631.59 MB |
+
+Recommend E5-small with hybrid retrieval and threshold 0.5 as the **experiment** default: it had higher synthetic MRR/nDCG and perfect irrelevant abstention under that threshold, at about 39 MB additional peak RSS and 3 ms slower warm hybrid latency than MiniLM. MiniLM is the lower-resource choice with a small ranking drop. This tiny authored fixture does not establish a production default or language/medical generalization.
+
+**Threshold selection was in-sample:** 0.5 was chosen after examining and then evaluating the same 12-query fixture. It was not calibrated on one set and independently measured on a separate holdout. The reported abstention performance is therefore potentially optimistic and is not independent validation.
+
+**Corrective RAG PR status:** GitHub reports PR #21, “Restore reviewed RAG safety regressions,” as merged at `928042455efcaeabbd22a04fec5da8f320b929f1`. It restores the same four PR #19 protections and tests represented in this uncommitted Sprint 5B diff. This feature branch reports two commits behind its `origin/develop` tracking ref, so the local RAG source/tests/build log overlap with changes already merged upstream. No develop merge or branch rewrite was performed under the current instruction. Before preparing a Sprint 5B PR, reconcile against the updated develop tree and keep PR #21's corrections once; do not submit a second corrective PR or drop the protections.
+
+#### Actual verification
+
+| Command/check | Actual result |
+| --- | --- |
+| Focused `pytest` for `test_medical_knowledge.py`, `test_rag_tools.py`, `test_semantic_embeddings.py`, `test_semantic_retrieval.py` | **35 passed**. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` | **592 passed** in 7.82 s. |
+| `python -m unittest discover -s contracts -v` | **3 passed**. |
+| `python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Changed AI files `ruff format --check --no-cache` | **9 files already formatted.** |
+| `/tmp/sakhi-5b-semantic-venv/bin/python -m pip check` | No broken requirements found. PyTorch is 2.16.0+cpu (`torch.cuda.is_available() == False`); Sentence Transformers is 6.3.0 and Transformers is 5.27.1. |
+| `python -W error::DeprecationWarning demonstrate_rag.py` | Both existing synthetic demo queries completed offline; no provider/network calls. |
+| Separate `/tmp/sakhi-5b-model-benchmark.py` process per model, with `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` | Both pinned safetensors loaded successfully on CPU. Quality, cold/warm latency, throughput and RSS are recorded above and in `ai-service/SEMANTIC_RETRIEVAL_SPRINT_5B.md`. |
+| `git diff --check` | Passed. |
+
+No source code changed during benchmark continuation, so the completed **592 passed** AI baseline was reused as requested. The multilingual fixtures are hand-authored and tiny; the benchmark is not a medical-quality or broad-language evaluation. Clinical behavior stays provisional and disabled for real users. No commit, push or merge was performed.
+
 ## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
 
 Implemented on `feature/ai-symptom-analytics` at `fb8fe97`, based on the fetched `origin/develop`. Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, API contract guide and OpenAPI fixtures, privacy and medical safety designs, Sprint 4B analytics, Sprint 4C history adapter, typed tool registry, agent workflow, safety routing and inference budget implementation. No standalone Sprint 2E design document was present in this checkout; the current shared contract and open decisions are the design input.
