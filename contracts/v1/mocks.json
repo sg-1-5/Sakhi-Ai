@@ -211,6 +211,14 @@
   },
   "cycleHistory": {
     "status": 200,
+    "query": {
+      "from_date": "2030-01-01",
+      "through_date": "2030-12-31",
+      "limit": 20
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
     "response": {
       "items": [
         {
