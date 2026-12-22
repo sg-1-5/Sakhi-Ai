@@ -128,6 +128,7 @@ class ToolSpec(Generic[Input, Output]):
     input_model: type[Input]
     output_model: type[Output]
     handler: Callable[[Input], Awaitable[Output]]
+    final_renderer: Callable[[dict[str, object]], str] | None = None
 
     def validate(self, arguments: dict[str, object]) -> Input:
         return self.input_model.model_validate(arguments)
@@ -181,6 +182,20 @@ class ToolRegistry:
 
     def get(self, name: str) -> ToolSpec | None:
         return self._tools.get(name)
+
+    def requires_grounding(self, allowed: frozenset[str]) -> bool:
+        return any(
+            tool.final_renderer is not None
+            for name, tool in self._tools.items()
+            if name in allowed
+        )
+
+    def render_final(self, observations: list[dict[str, object]]) -> str | None:
+        for observation in reversed(observations):
+            tool = self._tools.get(observation["tool"])
+            if tool is not None and tool.final_renderer is not None:
+                return tool.final_renderer(observation["result"])
+        return None
 
     def catalog(self, allowed: frozenset[str]) -> list[dict[str, object]]:
         if allowed - self._tools.keys():
