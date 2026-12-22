@@ -4147,7 +4147,8 @@
               "cup",
               "disc",
               "other"
-            ]
+            ],
+            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
           },
           "product_change_count": {
             "type": "integer",
@@ -5216,7 +5217,7 @@
           "items",
           "next_cursor"
         ],
-        "description": "Own observations ordered by local date DESC, id DESC. ID is only a stable pagination tie-breaker; it does not establish occurrence chronology. Pages are not a frozen snapshot.",
+        "description": "Own observations ordered by local date DESC, id DESC. ID is only a stable pagination tie-breaker; it does not establish occurrence chronology. Pages are not a frozen snapshot. When multiple entries of one kind share the latest or previous date, date-only evidence cannot establish a unique score comparison.",
         "properties": {
           "items": {
             "type": "array",
@@ -5294,7 +5295,8 @@
               "cup",
               "disc",
               "other"
-            ]
+            ],
+            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
           },
           "product_change_count": {
             "type": "integer",
@@ -5427,7 +5429,8 @@
               "cup",
               "disc",
               "other"
-            ]
+            ],
+            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
           },
           "product_change_count": {
             "type": "integer",

@@ -196,6 +196,7 @@ class ContractFixturesTest(unittest.TestCase):
         symptom = schemas["SymptomInput"]
         self.assertNotIn("note", symptom["properties"])
         self.assertNotIn("note", schemas["SymptomCorrection"]["properties"])
+        self.assertIn("multiple entries", schemas["SymptomHistory"]["description"])
         valid_symptom = {
             "date": "2020-03-09",
             "timezone": "Asia/Kolkata",
@@ -217,6 +218,10 @@ class ContractFixturesTest(unittest.TestCase):
         base = {"date": "2020-03-09", "timezone": "Asia/Kolkata"}
         self.validate_schema(bleeding, {**base, "flow": "unknown"})
         self.validate_schema(bleeding, {**base, "overflow": False})
+        self.assertIn(
+            "excluded from compatible-product",
+            bleeding["properties"]["product_type"]["description"],
+        )
         window = {
             "window_start": "2020-03-09T23:30:00+05:30",
             "observation_minutes": 90,
