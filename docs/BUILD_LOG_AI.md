@@ -1,5 +1,51 @@
 # AI build log
 
+## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
+
+Implemented on `feature/ai-symptom-analytics` at `fb8fe97`, based on the fetched `origin/develop`. Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, API contract guide and OpenAPI fixtures, privacy and medical safety designs, Sprint 4B analytics, Sprint 4C history adapter, typed tool registry, agent workflow, safety routing and inference budget implementation. No standalone Sprint 2E design document was present in this checkout; the current shared contract and open decisions are the design input.
+
+Added `app/symptom_analytics.py`, an AI-owned strict, frozen, extra-forbidden synthetic model and deterministic analyzer. Symptom entries are grouped by the existing `cramps`, `pain`, `mood`, `fatigue` and `other` categories. The analyzer reports submitted-entry counts, score-value distributions and missing-score coverage by kind; it compares only the latest known score with one earlier known score of the same kind on a different date. It does not treat absent entries as symptom-free days, average ordinal scores, attach clinical meaning to a score, or use notes. The current contract does not define score anchors or the meaning of zero; this synthetic summary preserves the number as entered and does not establish shared semantics.
+
+Bleeding summaries count recorded flow categories (including explicit `unknown`), overflow `true`/`false`, leakage-count values and missing fields with entry-based denominators. Explicit zero and false remain observed values; omitted fields remain missing. Leakage values are shown as a distribution of submitted entry values and are never summed. Product-change counts require a complete window in the synthetic input. Window comparisons require the same duration, a known product type for product changes, and non-overlapping windows; each comparison uses one previous compatible record and reports denominator 1. No count is divided by time and no overlapping windows are combined.
+
+The synthetic `window_start_minute` is an absolute minute coordinate on the invented fixture timeline, added only so these tests can identify overlap. It is **not** a field in `BleedingInput` and does not define a real observation-time contract. The shared contract supplies a duration but no observation start; it also leaves product-change meaning/type semantics and leakage windows unresolved. Real-record analytics must wait for a joint platform/AI decision on those representations and meanings. The symptom and bleeding read contract, AI purpose-specific consent, delegation/grant design, policy lifecycle, provider disclosure and derivative retention also remain unapproved. This sprint added no backend calls, HTTP route, contract, consent scope, persistence, provider access or real-data path.
+
+`app/symptom_analytics_tools.py` binds each narrow tool to a validated fixture outside model arguments. The tools reuse `ToolRegistry` and `SyntheticToolWorkflow`; they keep allowlist checks, strict bounded `recent_count`, urgent/restricted routing, output policy, shared inference ledger, deadline cancellation and safe fallback. A trusted renderer supplies the explanation from validated output, ignoring model-invented values. Fixtures contain no notes, account identifiers or unrelated metadata. `demonstrate_symptom_analytics.py` runs canned local symptom, bleeding and urgent-safety scenarios without network clients.
+
+Interview concepts: missing/unknown versus observed zero/false; frequency denominators and incomplete capture; ordinal values versus averaged measurements; exact typed outputs and cross-field validation; chronological data validation; observational comparison compatibility; interval overlap detection; tool permissions and identity separation; deterministic rendering as a grounding boundary; safety-before-tools routing; one shared request budget and deadline; why synthetic provenance is not authorization; and why data retention consent differs from AI-processing consent.
+
+### Sprint 4D verification
+
+Commands used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` (Python 3.12) from the AI service or repository root as indicated. No dependencies were installed or changed.
+
+| Command or check | Actual result |
+| --- | --- |
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_symptom_analytics.py` | **31 passed** in 1.14 s. Covers strict schema, date ordering, missing versus zero/false/unknown, score group summaries, window pairing/bounds, coverage denominators, matching product/duration comparisons, overlapping-window exclusion, model identity/fixture rejection, permission denial, deterministic rendering, urgent routing, budget exhaustion and execution timeout fallback. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` from `ai-service/` | **553 passed** in 8.07 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` from repository root | **3 passed** in 0.026 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` from `ai-service/` | All checks passed. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff format --check --no-cache app/symptom_analytics.py app/symptom_analytics_fixtures.py app/symptom_analytics_tools.py tests/test_symptom_analytics.py demonstrate_symptom_analytics.py` | All five changed Python files already formatted. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python demonstrate_symptom_analytics.py` from `ai-service/` | Symptom and bleeding scenarios produced deterministic summaries; urgent scenario bypassed the model and retained the existing fixed reply. No network client was used. |
+| `git diff --check` from the Sprint 4D worktree | Passed. |
+
+The focused tests are synthetic/offline tests and do not establish clinical validity, completeness, or user-facing safety. The comparison policy is limited to direct compatible pairs; no significance, trend classification, normal range, cause, diagnosis or prediction is produced. The typed models are an AI-side experiment, not a ratified mapping for the existing backend contract. Joint review is required before changing shared semantics or connecting any real records. No commit, push or merge was performed.
+
+### Sprint 4D focused acceptance review · 2026-12-23
+
+The focused review found two confirmed defects. First, `window_start_minute` is already an absolute synthetic minute coordinate, but `absolute_window` added the date coordinate again. This could make windows spanning midnight appear separated, allowing a false historical comparison. Changed `absolute_window` to use the supplied coordinate directly and added a regression with overlapping windows on adjacent dates; the overlapping pair is excluded from leakage and product-count comparisons. Second, the flow field denominator called explicitly reported `unknown` values “known.” Renamed the count to `flow_reported_count` and clarified that an explicit `unknown` category differs from an absent field. No backend, shared contract, consent policy or HTTP chat file changed. The review did not add real-data behavior.
+
+| Command or check | Actual result |
+| --- | --- |
+| Focused `tests/test_symptom_analytics.py` with deprecation warnings as errors and pytest cache disabled | **32 passed** in 1.14 s. |
+| Full AI suite with the same Python/pytest options | **554 passed** in 8.12 s; rerun after both source fixes. |
+| Shared contract tests: `python -m unittest discover -s contracts -v` | **3 passed** in 0.026 s. |
+| AI Ruff check | All checks passed. |
+| Changed-file Ruff format check | All five Sprint 4D Python files already formatted. |
+| Offline `demonstrate_symptom_analytics.py` | Symptom and bleeding summaries completed; urgent safety bypass returned the existing fixed urgent response without model preparation. |
+| `git diff --check` | Passed. |
+
+Acceptance review preserves the existing distinctions for missing, zero, false and explicit unknown; typed counts and entry-based denominators; exact-duration/product-type comparison compatibility; deterministic nonclinical rendering; permission checks; urgent-first routing; shared inference budgets; deadline fallback; and synthetic-only data. No commit, push or merge was performed.
+
 ## Sprint 4C · Synthetic cycle-history-to-analytics adapter · 2026-12-22
 
 Created `feature/ai-history-adapter` in a separate `/home/devkhunger/Sakhi-Ai-Sprint-4C` worktree from `origin/develop` at `7e4621b`. Fetched `origin` and confirmed `7e4621b` is GitHub's merge commit for PR #15, with the Sprint 4B analytics implementation in its tree. The original Sprint 4B worktree and branch remain at `d8f6fa2`; their tracked working tree was clean before the new worktree was created. Read the contributor instructions, this build log, ADR-009, the merged cycle-history schema and contract description, and the Sprint 4A/4B tool and analytics implementations.
