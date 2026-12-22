@@ -10,8 +10,11 @@
 | ADR-006 | Accepted for contract draft | Use browser sessions plus CSRF and short-lived asymmetric service delegations. Key rotation, proxy placement and session storage enter Phase 1. |
 | ADR-007 | Accepted | Version the design OpenAPI separately from runtime FastAPI docs. Validate fixtures in CI. Cross-review contract changes and add runtime conformance checks as routes become live. |
 | ADR-008 | Accepted | Use a deterministic safety gate ahead of optional agent execution. Clinical thresholds and emergency wording remain outside Phase 0. |
+| ADR-009 | Approved in principle; contract review pending | Reuse authenticated `GET /api/v1/cycles` for a user's own period history. Optional `from_date` and `through_date` inclusively bound `start_date`; reject invalid dates and reversed ranges. Return ongoing and completed records with nullable `end_date`, ordered by `start_date DESC, id DESC`, using account-, normalized-filter-, and effective-page-size-bound keyset cursors. Pages are not a snapshot, so intervening changes may cause omissions or repeats. All documented responses are `no-store`; cursor errors are sanitized. Health data and sensitive query values, including dates and cursors, stay out of logs, traces and other telemetry. A future deterministic analytics adapter may select at most 12 records, reorder them chronologically, and receive a trusted `as_of` separately. User history access does not grant AI access; real AI retrieval requires consent for its specific approved processing purpose, verified delegation and the applicable internal tool grant. No new consent scope or policy is approved here. Person 1 approved the design in principle; both developers must review this exact shared-contract update before implementation. |
 
 ## Open decisions
+
+- The consent policy-version lifecycle still requires a separate joint decision; ADR-009 does not approve new consent scopes or AI retrieval.
 
 - Owners and GitHub branch protections, plus permanent private incident intake.
 - Token TTL beyond the initial service maximum, key storage and rotation procedure, browser session lifetimes, local HTTPS workflow and production deployment boundaries.

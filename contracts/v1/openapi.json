@@ -757,7 +757,7 @@
     "/api/v1/cycles": {
       "get": {
         "operationId": "cycleHistory",
-        "description": "Newest starts first with stable opaque cursor. Only owned observations.",
+        "description": "Return only the authenticated account's period observations, including ongoing records. Filter inclusively on start_date, then order by start_date descending and id descending. Paginate with an account-, normalized-filter-, and effective-limit-bound opaque keyset cursor. Pages are not a frozen snapshot: changes between requests can cause omissions or repeats. Invalid dates, reversed ranges, and invalid cursors return sanitized 422 errors. All responses carry Cache-Control: no-store. Keep health data and sensitive query values, including dates and cursors, out of logs, traces, and all other telemetry. User history access does not authorize AI retrieval; future AI history retrieval requires consent for the specific approved processing purpose, verified delegation, and the applicable internal tool grant.",
         "x-owner": "platform",
         "security": [
           {
@@ -767,6 +767,16 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private history must not be stored by caches.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -776,25 +786,118 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "description": "Authentication failed",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "description": "Scope, origin, consent or CSRF denied",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "description": "Invalid input",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "Retry-After": {
+                "description": "Retry delay when rate limited.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "description": "Dependency unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "Retry-After": {
+                "description": "Retry delay when the failure is temporary.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [
           {
             "name": "limit",
             "in": "query",
+            "description": "Effective page size; omitted means 20. The cursor is bound to this effective size.",
             "schema": {
               "type": "integer",
               "example": 20,
@@ -805,10 +908,34 @@
           {
             "name": "cursor",
             "in": "query",
+            "description": "Opaque continuation token from next_cursor. Reject malformed, oversized, tampered, wrong-account, or filter/limit-mismatched tokens with a sanitized 422 response.",
             "schema": {
               "type": "string",
               "example": "synthetic-cursor",
+              "minLength": 1,
               "maxLength": 512
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "description": "Inclusive lower bound on start_date, not end_date. Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-01-01"
+            }
+          },
+          {
+            "name": "through_date",
+            "in": "query",
+            "description": "Inclusive upper bound on start_date, not end_date. Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "example": "2020-12-31"
             }
           }
         ]
@@ -3100,6 +3227,7 @@
       },
       "CycleHistory": {
         "type": "object",
+        "description": "One account-owned page in newest-first order. next_cursor is null when no further page exists; period end_date remains nullable for ongoing observations.",
         "additionalProperties": false,
         "required": [
           "items",
@@ -3117,7 +3245,8 @@
               {
                 "type": "string",
                 "example": "synthetic-example-token",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 512
               },
               {
                 "type": "null"
