@@ -1427,3 +1427,22 @@ The opt-in RAG tool remains subject to the inherited allowlist check, shared `In
 | `python demonstrate_rag.py` | Relevant synthetic fixture retrieved and cited; unrelated query abstained; no network/provider calls. |
 
 The fixture remains deliberately tiny and non-medical; performance and ranking values must not be used as model-quality evidence. Qualified clinical review, item-level source rights verification, adversarial multilingual prompt-injection work and semantic claim-support evaluation remain open before any real corpus or integration. No Git metadata changes, commit, push, merge, deployment or external calls occurred during this review.
+
+### Sprint 5A integration with Sprint 4D · 2026-12-23
+
+Fetched `origin/develop` at `f5b6f92` and merged it locally into `feature/ai-rag` as `94329a2`. `origin/develop` contains PR #18 merge `f5b6f92`, whose parent includes the final Sprint 4D review fix `6b19828`; Sprint 4D is therefore integrated. The merge added the symptom analytics implementation, fixtures, tool, demo, tests and their build-log entry. The Sprint 5A RAG implementation remains intact as commit `cb35734`. The feature diff against `origin/develop` contains only the nine Sprint 5A RAG files and its build-log section; no Sprint 4D code is duplicated in the feature diff. The existing four-line Sprint 5A note in `docs/RAG_STRATEGY.md` is also preserved as a local documentation change.
+
+Rechecked the RAG trust boundaries after integration. The reference-document schema has no account or private-record fields; the optional registry closes over an application-bound index and accepts only a bounded query. It is not registered in the default signed HTTP workflow. Existing tool allowlisting denies a disabled RAG selection before handler execution, with a regression for that case. Existing urgent routing precedes tool/model execution, also covered by regression. Source approval binds exact URL, license evidence, document metadata and normalized content hash; only verified-reuse/public-domain entries with evidence can be ingested, and the proposed catalog is not approval. The fixtures use `example.invalid` and invented labels only. Retrieved chunks are framed as untrusted; ingestion quarantines known instruction markers. Generation uses the shared `InferenceSession` ledger and fails closed to abstention on insufficient retrieval, budget/provider/schema/citation errors. Citations must match an eligible retrieved chunk and exact quote, and each non-abstaining answer must be contained in its cited span. This does not establish nuanced clinical entailment or defeat every prompt-injection form. No backend, persistent index, real corpus, private-data path, external provider call, medical answer capability or clinical approval was introduced.
+
+| Integration verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` | **574 passed** in 7.39 s, including Sprint 4D and Sprint 5A regressions. |
+| Root shared contracts: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` | **3 passed** in 0.027 s. |
+| AI Ruff: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` | All checks passed. |
+| Changed-file format: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff format --check --no-cache app/medical_knowledge.py app/rag_tools.py app/rag_fixtures.py evaluate_rag.py demonstrate_rag.py tests/test_medical_knowledge.py tests/test_rag_tools.py` | All seven files already formatted. |
+| Dependency check: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m pip check` | No broken requirements found. |
+| Offline `demonstrate_rag.py` | Retrieved and rendered invented evidence; irrelevant query abstained. No network or provider call. |
+| Offline `evaluate_rag.py` | Keyword: P@3 0.3333, R@3 1.0, MRR 1.0, provenance 1.0, irrelevant abstention true, 0 relevant abstentions, 0.3624 ms sample mean. Hash vector: 0.3333, 1.0, 1.0, 1.0, true, 0, 1.1361 ms. Both used 0 inference attempts, tokens not applicable, simulated/actual cost USD 0. |
+| `git diff --check origin/develop...HEAD`, `git diff --check` and `git diff --cached --check` | Passed with no whitespace diagnostics. |
+
+The merge and checks were local. No PR was created and no feature branch was pushed. Hosted CI, joint architecture/security/safety review, qualified clinical review and item-level source reuse verification remain necessary before merge or any real corpus use.
