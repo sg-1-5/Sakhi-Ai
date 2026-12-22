@@ -1,5 +1,110 @@
 # AI build log
 
+## Sprint 4B · Deterministic synthetic cycle analytics · 2026-12-22
+
+Implemented the explicitly authorized Sprint 4B on `feature/ai-cycle-analytics`, starting at `419e5e8` (the committed Sprint 4A baseline). Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, architecture/privacy/contracts guidance, the prior AI build log, Sprint 4A tools and workflow, inference ledger, schemas, safety policy, tests and offline demo. The older Phase 1/task-board gates remain historical; this work follows the user's explicit Sprint 4B authorization. During PR preparation on 2026-12-22, confirmed the worktree was clean, fetched `origin/develop` at `9c1053b`, and merged it locally with `bb5f165` without conflicts. No commit or push, dependency installation, paid call or deployment was performed.
+
+### Implementation and approach
+
+- Added [the engine and typed schemas](../ai-service/app/cycle_analytics.py), with strict/frozen Pydantic inputs and outputs, forbidden extra fields, nested instance revalidation, bounded immutable histories and explicit synthetic provenance. The observation clock is a required trusted calendar date, never the wall clock or a model argument. Histories contain at most 12 invented periods, with explicit unknown starts/ends and an optional held-out comparison observation.
+- Calculated adjacent observed start gaps, inclusive completed durations, counts, mean, median, min/max, range, population standard deviation and median absolute deviation. Nulls stay in aligned arrays and are excluded from summary denominators. Population SD is unknown with fewer than two values. No sorting, date imputation, inferred missed periods or bridging across missing starts occurs.
+- Added indexed consistency issues for missing starts/ends, dates after `as_of`, end-before-start, duplicate/unordered starts and known overlaps. Unusable rows and touching gaps remain unknown, unrelated valid observations still contribute summaries, and an unusable row withholds estimation. A missing end alone does not block usable start arithmetic. A strict three-unscaled-MAD interval heuristic flags unusual gaps with at least three observations; with zero MAD, any nonmedian gap is flagged. Flagged gaps remain in every summary and withhold the baseline. This is statistical description, never a clinical threshold; durations are retained without a statistical outlier classification.
+- Added a deliberately experimental baseline requiring three usable intervals, no inconsistent row and no flagged gap. The center is the latest start plus the median gap rounded half up. The uncertainty window uses the observed minimum minus two days (clamped to at least one day) and maximum plus two days. The padding has no clinical foundation or coverage claim. Withhold null dates for insufficient/inconsistent history, outliers, a held-out comparison, date overflow or a window that is not wholly future. A held-out observed start is never ignored while presenting a historical projection as the next period. Typed estimate validation enforces ordered available dates and null withheld dates.
+- Added held-out interval/duration comparisons against the same fixture's historical ranges, with signed median differences and a minimum of three historical values for each metric. Candidate observations never enter fitting. Missing/invalid values stay unknown, comparison issues are separate, and below/within/above-range labels make no diagnostic or reassurance claims.
+- Added [the opt-in synthetic analytics registry](../ai-service/app/analytics_tools.py) using the existing `ToolSpec`/`ToolRegistry` authorization, validation and serialization path. Trusted code binds the fixture, clock and comparison. The model can supply only the existing strict `recent_count` integer from 1–12. The default four-tool Sprint 4A registry remains unchanged. The analytics registry contains only its bound tool to prevent mixing unrelated fixture histories. Windowed results and indices describe only the requested rows, including recomputed minimum-data eligibility.
+- Added an optional trusted final renderer to tool specifications. When an allowed renderer is configured, a general final selection requires a successful calculated observation; otherwise it falls back with `missing_calculated_evidence`. Analytics responses are rendered from the latest validated observation, including nulls, withholding reasons, provenance and limitations. Model-authored dates, arithmetic and prose are not published in this mode. Both model text and rendered text pass the inherited output policy. This provides deterministic English explanations; free-form multilingual analytics explanation quality is outside this experiment.
+
+The existing deterministic intake routing, call/tool limits, canonical duplicate checks, single inference ledger, duration limits, cancellation behavior, tracing isolation, mock defaults and HTTP authorization/body/security boundaries remain in effect. No new HTTP route, direct database access, backend/shared contract edit, memory, RAG or live provider client was introduced. Trusted handlers and renderers are Python application code, not a sandbox for arbitrary plugins.
+
+Full formulas, handling conventions, estimator eligibility priority, assumptions, reproduction commands, limitations and official references are in [the Sprint 4B technical note](../ai-service/CYCLE_ANALYTICS_SPRINT_4B.md). The policy constants are research choices, not medical recommendations. Official Python `statistics`/`datetime` and Pydantic model references were consulted; installed dependencies and tests determine the implementation behavior verified here. No dependency changes were needed.
+
+### Offline demonstrations
+
+Added [seven immutable synthetic histories](../ai-service/app/analytics_fixtures.py) and [the offline analytics runner](../ai-service/demonstrate_analytics.py). All seven completed successfully with two local canned-model calls and estimated external API cost `0` each. No credentials or network client are used by the runner.
+
+| Scenario | Actual calculated outcome |
+| --- | --- |
+| Regular | Gaps `[28,28,28]`, mean/median 28, range/SD 0; center 2026-04-23, window 2026-04-21 through 2026-04-25. |
+| Variable | Gaps `[24,30,26,32]`, mean/median 28, range 8, SD approximately 3.162; center 2026-05-21, window 2026-05-15 through 2026-05-27. |
+| Sparse | One 28-day gap; baseline withheld as `insufficient_history`, dates null. |
+| Incomplete end | Durations `[5,5,5,null]`; three completed periods; start-gap baseline available without inventing an end. |
+| Missing start | Gaps `[null,null,28]`; baseline withheld as `inconsistent_history`; no bridging. |
+| Outlier | Gaps `[28,28,28,90]`, mean 43.5, median 28; index 3 flagged and retained; baseline withheld as `outliers_present`. |
+| Comparison | Held-out 25-day gap below observed historical range, missing duration unknown; baseline withheld as `comparison_present`. |
+
+The original five Sprint 4A demos were rerun: history succeeds after five model calls; unknown tool, identity injection and repeated call retain their fixed failures with one, one and two calls; urgent retains its deterministic reply with zero calls. All retain estimated external API cost `0`.
+
+### Actual verification
+
+Used the existing Python 3.12 environment `/tmp/sakhi-sprint3e-QoDIBd`. AI commands below ran from `ai-service/`; contract, dependency and Git checks ran from the root. The 67 new test cases exercise arithmetic, minimum history, partial records, consistency conflicts, outliers, comparisons, stale windows, half-day rounding, leap dates, overflow, schema revalidation, invented model calculations, evidence-free finals, permission denial, repeated calls, latest-window grounding, budget reuse, urgent precedence, final-renderer output policy and all seven demos. All 440 inherited tests remain passing.
+
+| Command | Actual outcome |
+| --- | --- |
+| `python -W error::DeprecationWarning -m pytest -q tests/test_cycle_analytics.py tests/test_analytics_tools.py tests/test_agent_tools.py tests/test_agent_experiment.py -o faulthandler_timeout=15` | **173 passed** in 2.73 s. |
+| `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **507 passed** in 5.52 s, including inherited auth, HTTP, safety, providers, inference accounting, cancellation and tracing regressions. |
+| `python -m ruff check .` | All checks passed. |
+| `python -m ruff format --check app/cycle_analytics.py app/analytics_tools.py app/analytics_fixtures.py app/agent_tools.py app/agent_experiment.py tests/test_cycle_analytics.py tests/test_analytics_tools.py demonstrate_analytics.py` | All eight Python files already formatted. |
+| `python -m unittest discover -s contracts -v` | **2 passed** in 0.020 s. No contract files changed. |
+| `python -m pip --no-cache-dir check` | No broken requirements found. |
+| `python -W error::DeprecationWarning demonstrate_analytics.py` | All seven scenarios returned the outcomes above, two mock calls each, cost `0`. |
+| `python -W error::DeprecationWarning demonstrate_agent.py` | All five inherited scenarios retained their expected outcomes and call counts. |
+| `git diff --check`, `git diff --cached --check` and per-file `git diff --no-index --check /dev/null <path>` for the seven untracked files | Passed without whitespace diagnostics. New-file checks accept status 0 or 1 only with empty output. |
+| `git status --short --branch`, `git diff --name-only` and `git ls-files --others --exclude-standard` | Scope is two existing AI modules, six new AI Python files, the AI technical note and this build log. Branch remains `feature/ai-cycle-analytics`; no backend, frontend, shared contract or dependency changes. |
+
+During focused development, Ruff caught an unused import, which was removed. An integration test initially failed because its mock provider asserted that a catalog-only word must exist even when permissions hid the catalog. Corrected the mock assertion to check the common system instruction; the denial test then verified `tool_denied`. Those initial failed checks are not counted as passing results.
+
+### Review and boundaries
+
+The experiment is synthetic only and makes no medically validated prediction, fertility, contraceptive, diagnostic or prescribing claim. Three intervals and an uncalibrated observed-range window do not establish accuracy or coverage. Large gaps may represent incomplete logging. Small histories can make the zero-MAD rule conservative. Missing ends cannot establish ongoing bleeding. English templates and canned model selections establish deterministic data/control behavior, not real LLM explanation or selection quality. Existing cooperative-cancellation and process-local-budget limitations remain.
+
+Developer 2's independent review of the registry/workflow architecture, output grounding and safety behavior remains required under `AGENTS.md`; this implementation is Developer 1's review proposal and does not substitute for that review. Shared ADRs, task board and contracts were not changed or ratified. Hosted CI, backend/database integration, live providers, real records, calibration and qualified clinical validation were not assessed. Backend/frontend suites were not run because neither ownership area changed. Clinical behavior remains disabled for real users. Work stops at Sprint 4B, with all changes local and uncommitted.
+
+### Sprint 4B focused acceptance review · 2026-12-22
+
+Reviewed the current local Sprint 4B implementation on `feature/ai-cycle-analytics` against the user's acceptance request. Inspected the engine, strict schemas, fixtures, opt-in tool binding, final renderer, workflow safety/permission/budget boundaries, tests, demonstration runner and mathematical documentation. **No confirmed defect was found. No source, fixture or test changes were required.** This review changes only this build log.
+
+Acceptance findings:
+
+- **Arithmetic and dates:** adjacent start differences, inclusive completed durations, mean, median, range, population SD and MAD match the documented formulas. Independent checks using exact `Fraction` arithmetic covered 1,512 three-/four-gap synthetic histories, including one-day gaps, half-day medians, variable histories and outliers. Existing focused regressions verify leap days, same-day periods, future dates, duplicate/unordered starts, overlaps, end-before-start, stale windows and overflow. Date interpretation remains a trusted caller responsibility; no relative-date or timezone inference was introduced.
+- **Unknowns and minimum data:** missing starts break adjacency, unknown ends never become elapsed durations, and no unlogged starts are fabricated. Invalid rows do not erase unrelated clean historical values. Three usable intervals are required for estimation; sparse or inconsistent histories withhold all estimate dates. Held-out comparisons are excluded from fitting, require three historical values for range classification and median differences, and withhold next-start estimation.
+- **Outliers and uncertainty:** the documented strict three-MAD rule retains flagged gaps in historical statistics and withholds the baseline. Zero-MAD handling is intentionally conservative. Available dates use explicit half-up median rounding and the observed range plus the arbitrary two-day margin. Both tool output and final explanations label this experimental, uncalibrated and not medically validated; no confidence level, coverage guarantee or clinical reference range is claimed. Withheld dates are null, and available-date ordering is validated.
+- **Authorized tool integration and grounded explanations:** only the trusted bound fixture and clock are available; model arguments expose only bounded `recent_count`. Permissions, strict argument/output validation, duplicate checks and the shared inference ledger remain in force. An analytics final without calculated evidence falls back. The latest validated result supplies the deterministic English explanation, replacing invented model dates or arithmetic; output policy still checks both model text and rendered text. The default Sprint 4A tool registry and HTTP boundary are unchanged.
+- **Safety precedence:** independent checks with the analytics registry and zero inference budget verified urgent, restricted, greeting and static education replies without any provider preparation call. The urgent case also contained a diagnostic request, confirming urgent precedence. Analytics cannot replace those fixed routes. This preserves the existing narrow deterministic policy; it does not establish qualified clinical safety.
+
+Actual verification used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` from `ai-service/` unless stated otherwise:
+
+| Command or check | Actual result |
+| --- | --- |
+| `python -W error::DeprecationWarning -m pytest -q tests/test_cycle_analytics.py tests/test_analytics_tools.py tests/test_agent_tools.py tests/test_agent_experiment.py -o faulthandler_timeout=15` | **173 passed** in 2.47 s, covering all 67 analytics cases and 106 inherited Sprint 4A cases. |
+| `python -W error::DeprecationWarning demonstrate_analytics.py` | All **seven** scenarios completed: regular, variable, sparse, incomplete end, missing start, outlier and comparison. Each used two local canned-model calls and estimated external API cost `0`. Regular center/window remained 2026-04-23 / 2026-04-21–2026-04-25; variable remained 2026-05-21 / 2026-05-15–2026-05-27; withholding and unknown values matched the scenario table above. |
+| Ad hoc `python - <<'PY'` independent arithmetic review, using `Fraction`, sorted middle values, exact squared deviations and products of gaps `(1,2,27,28,29,60)` of lengths 3 and 4 | All **1,512** synthetic histories passed checks of interval arrays, counts, mean, median, range, population SD, MAD, outlier indices, unknown durations, eligibility, half-up center and uncertainty endpoints. No repository file was created. |
+| Ad hoc `python - <<'PY'` safety review using the analytics registry, `InferenceBudget(max_calls=0)` and a provider preparation function that raises if invoked | All **four** fixed routes returned their exact existing replies; **zero** provider preparation calls and **zero** model calls. No repository file was created. |
+| `python -m ruff check .` | All checks passed. |
+| `python -m ruff format --check app/cycle_analytics.py app/analytics_tools.py app/analytics_fixtures.py app/agent_tools.py app/agent_experiment.py tests/test_cycle_analytics.py tests/test_analytics_tools.py demonstrate_analytics.py` | All eight files already formatted. |
+
+Reused the recorded **507 passed** full-suite baseline (5.52 s) and **2 passed** shared-contract baseline (0.020 s), as authorized, because source code remains unchanged. These are historical results, not newly rerun suites. An aggregate SHA-256 snapshot over the paths and contents of all 41 AI Python files remained `38e53c3633b21017460ffdcfac8f621d0d97c58b10f6d75c2f26b98e087d4289` across this review. Git whitespace and scope checks include the seven untracked Sprint 4B files as well as tracked changes.
+
+**Commit readiness:** technically ready to prepare the synthetic-only Sprint 4B commit for review. The seven new AI files remain untracked and must be deliberately included with the two modified AI modules and this build log. Developer 2's independent joint architecture/security/safety review and passing hosted CI remain required before merge under `AGENTS.md`. Qualified clinical review, real-user use, calibration, live providers and backend integration remain outside this acceptance. No commit, push or merge was performed.
+
+### PR preparation against latest `origin/develop` · 2026-12-22
+
+Confirmed the clean starting branch was `feature/ai-cycle-analytics` at `1cab983`. Fetched `origin/develop` at `9c1053b`; its Sprint 4A `app/agent_tools.py` includes the typed `ToolRegistry` and four synthetic tools, and `app/agent_experiment.py` includes bounded model/tool calls, permissions, duplicate detection and inference accounting. Integrated that base in merge commit `bb5f165`; Git's `ort` merge reported no conflicts. The feature-only diff against `origin/develop` remains the ten AI/build-log files listed above; no backend, frontend, shared contract, or dependency files are included. The develop merge itself brings six contract/platform files from `origin/develop` into the branch.
+
+Fresh PR-preparation checks on the integrated branch:
+
+| Command | Actual result |
+| --- | --- |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` from `ai-service/` | **507 passed** in 7.31 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff check .` from `ai-service/` | All checks passed. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff format --check app/cycle_analytics.py app/analytics_tools.py app/analytics_fixtures.py app/agent_tools.py app/agent_experiment.py tests/test_cycle_analytics.py tests/test_analytics_tools.py demonstrate_analytics.py` from `ai-service/` | **8 files already formatted.** |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff format --check .` from `ai-service/` | **Failed as a repository-wide check** on pre-existing `LANGCHAIN_SPRINT_3B.md` and `tests/test_health.py`; 41 other files were already formatted. These files are outside the Sprint 4B feature diff and were left unchanged. |
+| `python -m unittest discover -s contracts -v` from the root | **3 passed** in 0.034 s, including the newly merged cycle-history contract fixture. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m pip --no-cache-dir check` | No broken requirements found. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning demonstrate_analytics.py` from `ai-service/` | All **7** synthetic scenarios completed with 2 local model-stub calls each and estimated external API cost `0`. |
+| `git diff --check origin/develop...HEAD` and `git diff --cached --check` | Passed without whitespace diagnostics. |
+
+Provider review confirmed `ProviderSettings` defaults to `mock`; `create_app` uses the mock provider by default, has no delegation verifier unless explicitly injected for an isolated synthetic test app, and exposes no analytics route. Signed HTTP chat therefore remains disabled in normal app construction. The experimental analytics registry is an offline opt-in bound to a trusted synthetic fixture. The integration merge is committed locally as `bb5f165`; the build-log update is the only current uncommitted file. No feature commit, push or PR merge was performed.
+
 ## Phase 0 · 2026-12-10
 
 Repository inspection found a heading-only README and no AI implementation. Added the FastAPI liveness service, a typed response and an ASGI smoke test. AI diagrams and the Phase 1 prompt describe the future workflow. Product-contract examples are synthetic. There is no provider client, graph, storage, retrieval or clinical policy implementation.
