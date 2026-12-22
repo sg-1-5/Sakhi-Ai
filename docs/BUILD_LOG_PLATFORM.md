@@ -431,3 +431,19 @@ The proposal reuses authenticated `GET /api/v1/cycles`, adds inclusive `from_dat
 | `git diff --check` | Passed before build-log update; final whitespace check follows. |
 
 These are schema/fixture checks only. Runtime behavior, database queries and security responses require implementation tests after joint contract review.
+
+## Sprint 2D contract cross-review corrections — 2026-12-22
+
+Used a separate worktree on `feature/platform-cycle-history-contract` at `d51c840`, leaving the uncommitted `feature/platform-cycle-history-api` draft untouched. PR #13's exact hosted review text could not be retrieved here: GitHub CLI is unavailable and the private PR page was inaccessible through the web tool. Applied the four corrections supplied by Person 1 in the task request.
+
+The `cycleHistory` OpenAPI operation now declares a required `Cache-Control: no-store` header on 200, 401, 403, 422, 429 and 503. Its error responses retain the shared error descriptions and `Error` schema. The operation also documents `Retry-After` for rate limiting and temporary dependency failures without changing the shared error components. A focused contract test checks the required header on every documented response, compares each error body and description with the shared response, and checks `Retry-After` where applicable. API notes and ADR-009 now prohibit health data and sensitive query values in logs, traces, metrics and other telemetry. Future AI history retrieval is conditioned on separately approved purpose-specific consent, verified delegation and the applicable internal tool grant; no new consent scope or policy was approved.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed, 0 skipped. |
+| `python -m json.tool contracts/v1/openapi.json` and `contracts/v1/mocks.json` | Both parsed successfully. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; one file already formatted. |
+| `git diff --check` | Passed before this log update; final whitespace check follows. |
+
+No endpoint implementation, AI access, commit, push or merge was performed in this worktree. The exact shared contract still awaits Person 1's re-review.

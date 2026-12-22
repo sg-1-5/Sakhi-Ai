@@ -757,7 +757,7 @@
     "/api/v1/cycles": {
       "get": {
         "operationId": "cycleHistory",
-        "description": "Return only the authenticated account's period observations, including ongoing records. Filter inclusively on start_date, then order by start_date descending and id descending. Paginate with an account-, normalized-filter-, and effective-limit-bound opaque keyset cursor. Pages are not a frozen snapshot: changes between requests can cause omissions or repeats. Invalid dates, reversed ranges, and invalid cursors return sanitized 422 errors. All responses carry Cache-Control: no-store. Do not log health data, filter dates, or cursors. User history access does not authorize AI retrieval.",
+        "description": "Return only the authenticated account's period observations, including ongoing records. Filter inclusively on start_date, then order by start_date descending and id descending. Paginate with an account-, normalized-filter-, and effective-limit-bound opaque keyset cursor. Pages are not a frozen snapshot: changes between requests can cause omissions or repeats. Invalid dates, reversed ranges, and invalid cursors return sanitized 422 errors. All responses carry Cache-Control: no-store. Keep health data and sensitive query values, including dates and cursors, out of logs, traces, and all other telemetry. User history access does not authorize AI retrieval; future AI history retrieval requires consent for the specific approved processing purpose, verified delegation, and the applicable internal tool grant.",
         "x-owner": "platform",
         "security": [
           {
@@ -770,6 +770,7 @@
             "headers": {
               "Cache-Control": {
                 "description": "Private history must not be stored by caches.",
+                "required": true,
                 "schema": {
                   "type": "string",
                   "enum": ["no-store"]
@@ -785,19 +786,111 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Error401"
+            "description": "Authentication failed",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "description": "Scope, origin, consent or CSRF denied",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "422": {
-            "$ref": "#/components/responses/Error422"
+            "description": "Invalid input",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
-            "$ref": "#/components/responses/Error429"
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "Retry-After": {
+                "description": "Retry delay when rate limited.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
+            "description": "Dependency unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "Retry-After": {
+                "description": "Retry delay when the failure is temporary.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [

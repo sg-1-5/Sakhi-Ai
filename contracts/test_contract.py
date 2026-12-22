@@ -97,8 +97,25 @@ class ContractFixturesTest(unittest.TestCase):
         self.assertIn({"type": "null"}, schema["properties"]["next_cursor"]["anyOf"])
         period = SPEC["components"]["schemas"]["Period"]
         self.assertIn({"type": "null"}, period["properties"]["end_date"]["anyOf"])
-        for status in ("401", "403", "422", "429", "503"):
-            self.assertIn(status, operation["responses"])
+        for status in ("200", "401", "403", "422", "429", "503"):
+            with self.subTest(status=status):
+                response = operation["responses"][status]
+                self.assertTrue(response["headers"]["Cache-Control"]["required"])
+                self.assertEqual(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    ["no-store"],
+                )
+                self.validate_schema(
+                    response["headers"]["Cache-Control"]["schema"], "no-store"
+                )
+                if status != "200":
+                    shared = SPEC["components"]["responses"][f"Error{status}"]
+                    self.assertEqual(response["description"], shared["description"])
+                    self.assertEqual(response["content"], shared["content"])
+                    for header_name, header in shared.get("headers", {}).items():
+                        self.assertEqual(response["headers"][header_name], header)
+                if status in ("429", "503"):
+                    self.assertIn("Retry-After", response["headers"])
 
 
 if __name__ == "__main__":
