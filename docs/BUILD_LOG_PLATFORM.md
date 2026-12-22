@@ -507,3 +507,40 @@ The route's Uvicorn access-log filter redacts cycle-history query strings, but d
 | `git diff --check` | Passed. |
 
 The restricted-role suite was rerun after the final configuration validation changes: **56 passed, 0 failed, 0 skipped**. It used only a uniquely named disposable PostgreSQL 16 container and synthetic credentials; the container was removed after verification. The original uncommitted draft checkout and all development databases remain untouched. No commit, push or merge was performed.
+
+## Sprint 2E shared observation contract draft — 2026-12-22
+
+Created isolated `feature/platform-observation-contract` worktree from fetched `origin/develop` at `fb8fe97`; the active cycle-history API checkout and its tracked and untracked draft files were not changed. Person 1 approved principles for drafting, **not** this exact contract or new consent and retention rules. No backend endpoint, migration, AI source or frontend file changed.
+
+Extended the existing public symptom and bleeding POST draft with owner-scoped list, detail, full correction and deletion operations. The proposed schemas add strict local dates, optional owned period links, server-managed revisions, strict expected revisions, bleeding-window start instants with explicit offsets, positive elapsed durations for counts, and separate null/missing versus explicit zero/false/unknown semantics. All observation responses, including documented errors, declare `Cache-Control: no-store`; applicable 429/503 responses retain `Retry-After`. Synthetic fixtures for public operations, existing internal write drafts, reports and export were reconciled with the revised shared observation schemas. This fixture change does not enable internal AI writes or real-data retrieval.
+
+The draft proposes deferring the existing optional symptom note. It removes that field from draft inputs and synthetic observation fixtures because note retention and privacy-safe durable receipts have no joint decision. `docs/DECISIONS.md` marks ADR-010 as **proposal only**. Open decisions include count meanings, incomplete windows, product compatibility, within-day occurrence order, period-link history, notes, consent policy and AI-processing authorization. The database document describes a future composite owner/period foreign key and period deletion that clears only `period_id`, preserving `account_id` and the observation; no migration was created.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. Includes new operation, security, header, strict-value and fixture checks. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both parsed successfully. |
+| `Draft202012Validator.check_schema` over OpenAPI components | All **48** component schemas validated. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; file already formatted. |
+| `git diff --check` | Passed after the build-log update. |
+
+The OpenAPI and fixtures are draft specifications only. IANA offset/date consistency, cross-midnight/DST behavior, idempotent transaction semantics, database constraints, owner isolation and telemetry redaction require runtime tests after joint contract approval and implementation. No commit, push or merge was made.
+
+## Sprint 2E contract PR preparation after Sprint 4D merge — 2026-12-23
+
+Preserved the active cycle-history worktree and verified exactly seven intended staged contract and documentation files with no unstaged changes. Contract tests, JSON parsing, Ruff, formatting and staged whitespace checks passed before creating local commit `ea627db` (`Draft Sprint 2E observation contracts and design`). Fetched latest `origin/develop` at `f5b6f92`, which includes PR #18 (`a3a8c1c`) and its correction commit `6b19828`, then integrated it locally in merge commit `14d5d49` without conflicts. The incoming merge changed only AI-owned analytics files and `docs/BUILD_LOG_AI.md`; the PR diff against latest develop remains the seven intended contract and platform-documentation files.
+
+Inspected the final three Sprint 4D corrections and aligned the draft text and schema descriptions: empty bleeding reports are invalid; symptom score comparisons are withheld when either compared day has multiple same-kind scored entries; and `product_type: "other"` remains a reportable canonical category but is excluded from compatible-product count comparisons while its meaning is unresolved. The synthetic absolute-minute window coordinate remains separate from the proposed public offset-bearing timestamp. Focused merged analytics tests exercised the final behavior; no AI source was edited.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m pytest -q tests/test_symptom_analytics.py -p no:cacheprovider` in `ai-service` | **35 passed, 0 failed, 0 skipped**. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `python -m json.tool` on OpenAPI and mocks | Both JSON files parsed successfully. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Initial check identified one formatting change in the new assertion; formatted it and reran the check successfully. |
+| AI Ruff check and format from `ai-service/` on the two inspected analytics files | Passed; both files already formatted. An initial cross-root Ruff invocation applied the wrong import-order configuration and reported two import-order errors; running from the AI service root with its own configuration passed without editing AI files. |
+| `git diff --check` and staged whitespace check | Passed after integration changes. |
+
+ADR-010 and the product, retention, historical-link and purpose-specific AI consent decisions remain **unapproved**. This contract-only branch adds no backend endpoint, migration, real-data AI retrieval or direct AI database access. No push or PR merge was performed.

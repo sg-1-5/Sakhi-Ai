@@ -31,7 +31,7 @@ Recommend E5-small with hybrid retrieval and threshold 0.5 as the **experiment**
 
 **Threshold selection was in-sample:** 0.5 was chosen after examining and then evaluating the same 12-query fixture. It was not calibrated on one set and independently measured on a separate holdout. The reported abstention performance is therefore potentially optimistic and is not independent validation.
 
-**Corrective RAG PR status:** GitHub reports PR #21, “Restore reviewed RAG safety regressions,” as merged at `928042455efcaeabbd22a04fec5da8f320b929f1`. It restores the same four PR #19 protections and tests represented in this uncommitted Sprint 5B diff. This feature branch reports two commits behind its `origin/develop` tracking ref, so the local RAG source/tests/build log overlap with changes already merged upstream. No develop merge or branch rewrite was performed under the current instruction. Before preparing a Sprint 5B PR, reconcile against the updated develop tree and keep PR #21's corrections once; do not submit a second corrective PR or drop the protections.
+**Corrective RAG PR status:** PR #21, “Restore reviewed RAG safety regressions,” merged at `928042455efcaeabbd22a04fec5da8f320b929f1`. Its four protections are retained once in the integrated source and regression suite below. Sprint 5B adds semantic retrieval without changing those protections.
 
 #### Actual verification
 
@@ -47,7 +47,48 @@ Recommend E5-small with hybrid retrieval and threshold 0.5 as the **experiment**
 | Separate `/tmp/sakhi-5b-model-benchmark.py` process per model, with `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` | Both pinned safetensors loaded successfully on CPU. Quality, cold/warm latency, throughput and RSS are recorded above and in `ai-service/SEMANTIC_RETRIEVAL_SPRINT_5B.md`. |
 | `git diff --check` | Passed. |
 
-No source code changed during benchmark continuation, so the completed **592 passed** AI baseline was reused as requested. The multilingual fixtures are hand-authored and tiny; the benchmark is not a medical-quality or broad-language evaluation. Clinical behavior stays provisional and disabled for real users. No commit, push or merge was performed.
+No source code changed during benchmark continuation, so the completed **592 passed** AI baseline was reused as requested. The multilingual fixtures are hand-authored and tiny; the benchmark is not a medical-quality or broad-language evaluation. Clinical behavior stays provisional and disabled for real users. The integration verification below reruns the full suite on the merged tree.
+
+### PR #19 RAG review fixes recovered · 2026-12-23
+
+Compared original correction commit `39f8f31` with the current `develop` tree (`0f8b38b`). All four review fixes and their focused regressions were missing. Restored only the corresponding changes from `39f8f31` in `ai-service/app/medical_knowledge.py` and `ai-service/tests/test_medical_knowledge.py`; Sprint 5B semantic retrieval and embedding code was left intact.
+
+- Source approval denies `clinical_review=REJECTED` even when an approval permits unreviewed documents.
+- Publisher and version metadata are URL-safe base64 encoded in evidence framing; instructions and evidence remain in separate system and user messages.
+- Model abstentions are replaced with the fixed application response and empty citations.
+- Grounding validation uses only hits that fit into the assembled context, preventing citations to truncated evidence.
+
+#### Verification
+
+Commands used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` (Python 3.12). The Sprint 5B venv at `/tmp/sakhi-5b-semantic-venv` did not contain pytest, so the existing complete AI test environment was used; no dependencies were installed or changed.
+
+| Command/check | Actual result |
+| --- | --- |
+| Focused RAG: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py` | **20 passed**. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider` | **577 passed**. |
+| Shared contracts from repository root: `python -m unittest discover -s contracts -v` | **3 passed**. |
+| AI Ruff: `python -m ruff check --no-cache .` | All checks passed. |
+| AI format: `python -m ruff format --check --no-cache .` | **Failed on three pre-existing files**: `LANGCHAIN_SPRINT_3B.md`, `app/history_adapter.py`, and `tests/test_health.py`. |
+| Whitespace: `git diff --check` | Passed. |
+
+No embedding or retrieval ranking changes were made as part of this corrective history entry. The integration verification below records current results and rechecks formatting.
+
+### Sprint 5B integration verification · 2026-12-23
+
+Checkpointed the complete intended Sprint 5B change set locally as `23f6e24`, then integrated refreshed `origin/develop` at `4c4e764` (including PR #21 at `9280424`). The only merge conflicts were `medical_knowledge.py`, its RAG tests and this build log. Resolved those by retaining the upstream PR #21 implementation and its regressions once, preserving semantic/hybrid retrieval and its tests, and removing redundant copies of the three safety regressions. The remaining Sprint 5B test additions and all pre-existing tests are retained. The merge also contains the develop-side shared observation contract and platform documentation changes; they are not part of the feature-only diff.
+
+| Command/check | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` from `ai-service/` | **591 passed** in 5.23 s. |
+| Focused RAG and semantic suite, same interpreter/options, selecting `test_medical_knowledge.py`, `test_rag_tools.py`, `test_semantic_embeddings.py` and `test_semantic_retrieval.py` | **34 passed** in 0.78 s. |
+| Shared contracts: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed** in 0.037 s, including the merged observation contract. |
+| AI lint: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` | All checks passed. |
+| Changed AI Python files: Ruff `format --check --no-cache` on the nine Sprint 5B Python files | **9 files already formatted.** |
+| Optional embedding environment: `/tmp/sakhi-5b-semantic-venv/bin/python -m pip --no-cache-dir check` | No broken requirements found. |
+| Offline demonstrations: `demonstrate_rag.py` and `evaluate_rag.py` (keyword-only multilingual baseline), with deprecation warnings treated as errors | Both completed without network/provider use. The baseline returned P@3 0.3333, R@3 1.0, MRR 0.8889, nDCG@3 0.9180 and irrelevant abstention accuracy 1.0. |
+| `git diff --check` and `git diff --cached --check` after conflict resolution | Passed with no whitespace diagnostics; no unmerged paths remain. |
+
+The PR #21 reconciliation did not alter retrieval ranking behavior; only duplicated safety regressions were removed. The MiniLM/E5 CPU measurements recorded above were therefore reused. Clinical behavior remains provisional and disabled for real users. No push or PR merge was performed.
 
 ## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
 
