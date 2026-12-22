@@ -1,5 +1,36 @@
 # AI build log
 
+### PR #19 blocking review findings · 2026-12-23
+
+Addressed Person 2's four findings against reviewed commit `7a3988b` on `feature/ai-rag`:
+
+- Source approval now rejects `clinical_review=REJECTED` before applying `allow_unreviewed`; pending review remains eligible only under the existing explicit source approval. Existing exact source, version, URL, license and normalized-content hash checks are unchanged.
+- Publisher and version values are base64 encoded before inclusion in evidence headers, so malformed delimiters and instruction-like metadata cannot break the evidence framing. The system message carries application instructions and the user payload carries the serialized query and framed evidence. Encoding and framing reduce delimiter confusion; they do not eliminate every prompt-injection risk.
+- Every model abstention is replaced with the fixed application response and empty citations, including malformed abstentions carrying citations. Insufficient evidence and provider failures use the same response.
+- Context assembly now returns the exact hits included within the existing character limit. Citation IDs, quoted spans and the answer's verbatim evidence check are validated only against that supplied set. Context truncation that excludes all hits abstains without a provider call.
+
+Added focused regressions for unconditional rejection despite `allow_unreviewed`, metadata containing closing evidence delimiters and instruction text, model-authored abstention with unsupported citations, and a citation to a retrieved passage excluded by context truncation. No platform files, shared contracts, dependencies or Sprint 5B files changed.
+
+#### Actual verification
+
+Commands used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` from `ai-service/`, with `RUFF_CACHE_DIR=/tmp/sakhi-rag-ruff-cache` for Ruff:
+
+| Command | Actual result |
+| --- | --- |
+| `python -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py` | **20 passed**. |
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` | **577 passed**. |
+| `python -m unittest discover -s contracts -v` from the root | **3 passed**. |
+| `python -W error::DeprecationWarning demonstrate_rag.py` | Both synthetic queries completed offline; no provider/network call. |
+| `python -W error::DeprecationWarning evaluate_rag.py` | Keyword and vector evaluation completed; both reported recall@3 1.0, MRR 1.0, valid citation provenance rate 1.0, irrelevant-query abstention correct, and external cost 0. |
+| `ruff check app/medical_knowledge.py tests/test_medical_knowledge.py` | Passed. |
+| `ruff format --check app/medical_knowledge.py tests/test_medical_knowledge.py` | Passed. |
+| `ruff check .` from `ai-service/` | Failed on 40 pre-existing lint findings in other AI/backend files; no unrelated files were modified. |
+| `ruff format --check .` from `ai-service/` | Failed on pre-existing formatting in `LANGCHAIN_SPRINT_3B.md`, `app/history_adapter.py` and `tests/test_health.py`, in addition to changed test file before its formatting correction. Targeted formatting check passed after correction. |
+| `python -m pip --no-cache-dir check` | No broken requirements found. |
+| `git diff --check` | Passed. |
+
+An early focused run caught a regression-test assertion placement error; it was corrected before the passing full run. Ruff initially attempted writes to the read-only checkout cache, so subsequent Ruff checks used the `/tmp` cache path. No commit, push or merge was performed. Clinical behavior remains provisional and synthetic-only.
+
 ## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
 
 Implemented on `feature/ai-symptom-analytics` at `fb8fe97`, based on the fetched `origin/develop`. Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, API contract guide and OpenAPI fixtures, privacy and medical safety designs, Sprint 4B analytics, Sprint 4C history adapter, typed tool registry, agent workflow, safety routing and inference budget implementation. No standalone Sprint 2E design document was present in this checkout; the current shared contract and open decisions are the design input.
