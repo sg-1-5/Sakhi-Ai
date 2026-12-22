@@ -2,7 +2,7 @@
 
 ## Sprint 4B · Deterministic synthetic cycle analytics · 2026-12-22
 
-Implemented the explicitly authorized Sprint 4B on the existing clean `feature/ai-cycle-analytics` branch, starting at `419e5e8` (the committed Sprint 4A baseline). `git merge-base --is-ancestor develop HEAD` passed. Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, architecture/privacy/contracts guidance, the prior AI build log, Sprint 4A tools and workflow, inference ledger, schemas, safety policy, tests and offline demo. The older Phase 1/task-board gates remain historical; this work follows the user's explicit Sprint 4B authorization. No commits, pushes, merges, installations, paid calls or deployment were performed.
+Implemented the explicitly authorized Sprint 4B on `feature/ai-cycle-analytics`, starting at `419e5e8` (the committed Sprint 4A baseline). Read `AGENTS.md`, README, task board, decisions, Phase 1 AI prompt, architecture/privacy/contracts guidance, the prior AI build log, Sprint 4A tools and workflow, inference ledger, schemas, safety policy, tests and offline demo. The older Phase 1/task-board gates remain historical; this work follows the user's explicit Sprint 4B authorization. During PR preparation on 2026-12-22, confirmed the worktree was clean, fetched `origin/develop` at `9c1053b`, and merged it locally with `bb5f165` without conflicts. No commit or push, dependency installation, paid call or deployment was performed.
 
 ### Implementation and approach
 
@@ -85,6 +85,25 @@ Actual verification used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` from `ai-servic
 Reused the recorded **507 passed** full-suite baseline (5.52 s) and **2 passed** shared-contract baseline (0.020 s), as authorized, because source code remains unchanged. These are historical results, not newly rerun suites. An aggregate SHA-256 snapshot over the paths and contents of all 41 AI Python files remained `38e53c3633b21017460ffdcfac8f621d0d97c58b10f6d75c2f26b98e087d4289` across this review. Git whitespace and scope checks include the seven untracked Sprint 4B files as well as tracked changes.
 
 **Commit readiness:** technically ready to prepare the synthetic-only Sprint 4B commit for review. The seven new AI files remain untracked and must be deliberately included with the two modified AI modules and this build log. Developer 2's independent joint architecture/security/safety review and passing hosted CI remain required before merge under `AGENTS.md`. Qualified clinical review, real-user use, calibration, live providers and backend integration remain outside this acceptance. No commit, push or merge was performed.
+
+### PR preparation against latest `origin/develop` · 2026-12-22
+
+Confirmed the clean starting branch was `feature/ai-cycle-analytics` at `1cab983`. Fetched `origin/develop` at `9c1053b`; its Sprint 4A `app/agent_tools.py` includes the typed `ToolRegistry` and four synthetic tools, and `app/agent_experiment.py` includes bounded model/tool calls, permissions, duplicate detection and inference accounting. Integrated that base in merge commit `bb5f165`; Git's `ort` merge reported no conflicts. The feature-only diff against `origin/develop` remains the ten AI/build-log files listed above; no backend, frontend, shared contract, or dependency files are included. The develop merge itself brings six contract/platform files from `origin/develop` into the branch.
+
+Fresh PR-preparation checks on the integrated branch:
+
+| Command | Actual result |
+| --- | --- |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` from `ai-service/` | **507 passed** in 7.31 s. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff check .` from `ai-service/` | All checks passed. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff format --check app/cycle_analytics.py app/analytics_tools.py app/analytics_fixtures.py app/agent_tools.py app/agent_experiment.py tests/test_cycle_analytics.py tests/test_analytics_tools.py demonstrate_analytics.py` from `ai-service/` | **8 files already formatted.** |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/ruff format --check .` from `ai-service/` | **Failed as a repository-wide check** on pre-existing `LANGCHAIN_SPRINT_3B.md` and `tests/test_health.py`; 41 other files were already formatted. These files are outside the Sprint 4B feature diff and were left unchanged. |
+| `python -m unittest discover -s contracts -v` from the root | **3 passed** in 0.034 s, including the newly merged cycle-history contract fixture. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m pip --no-cache-dir check` | No broken requirements found. |
+| `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning demonstrate_analytics.py` from `ai-service/` | All **7** synthetic scenarios completed with 2 local model-stub calls each and estimated external API cost `0`. |
+| `git diff --check origin/develop...HEAD` and `git diff --cached --check` | Passed without whitespace diagnostics. |
+
+Provider review confirmed `ProviderSettings` defaults to `mock`; `create_app` uses the mock provider by default, has no delegation verifier unless explicitly injected for an isolated synthetic test app, and exposes no analytics route. Signed HTTP chat therefore remains disabled in normal app construction. The experimental analytics registry is an offline opt-in bound to a trusted synthetic fixture. The integration merge is committed locally as `bb5f165`; the build-log update is the only current uncommitted file. No feature commit, push or PR merge was performed.
 
 ## Phase 0 · 2026-12-10
 
