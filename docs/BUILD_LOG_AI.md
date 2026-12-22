@@ -999,3 +999,23 @@ All prior non-timing results reproduced. Each mocked arm passed three of three l
 | Root `git diff --check` and whitespace checks of untracked additions against `/dev/null` | Passed. |
 
 Ready for a local commit and independent review. The only acceptance edits were the evaluator, its tests, and this log. Live hosted compatibility remains unverified, there is no verified preflight input bound, and the process-local ledger and synthetic rubric are limited to their tested scope. No commit, push or merge was performed.
+
+### Sprint 3E final integration · 2026-12-22
+
+`feature/ai-multi-provider` started clean at `79525d6`. `git fetch origin` confirmed `origin/develop` at `0453aca`, with PR #9 (`b0183ac`), PR #10 (`df55a90`) and PR #11 (`0453aca`) in its history. `git rev-list --left-right --count HEAD...origin/develop` reported one feature-only commit and five upstream-only commits. `git merge --no-edit origin/develop` created `37199a7` without conflicts.
+
+`git diff --exit-code origin/develop 37199a7 -- backend contracts frontend infrastructure .github .env.example docker-compose.yml docs/BUILD_LOG_PLATFORM.md docs/API_CONTRACTS.md` passed. `git diff --exit-code 79525d6 37199a7 -- ai-service docs/BUILD_LOG_AI.md` also passed. The PR diff contains nine Sprint 3E AI files and this log.
+
+Verification used a fresh Python 3.12.13 environment installed with `python -m pip --no-cache-dir install -r ai-service/requirements-dev.txt` from the root. The AI suite, focused regressions and evaluator ran with a cleared environment apart from `PATH`.
+
+| Command | Actual result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **334 passed** in 3.11 s. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| AI `python -m ruff check .` and `python -m ruff format --check app/graph_experiment.py app/groq.py app/inference.py app/main.py app/provider_registry.py app/providers.py app/structured_experiment.py evaluate_providers.py tests/test_multi_provider.py` | Lint passed and all nine Sprint 3E Python files were already formatted. |
+| Root `python -m pip --no-cache-dir check` | No broken requirements found in the AI and contract test environment. |
+| AI `python -W error::DeprecationWarning -m pytest -q tests/test_provider_config.py::test_mock_default_and_invalid_provider_selection tests/test_delegation.py::test_only_the_isolated_app_accepts_signed_requests tests/test_multi_provider.py::test_ordinary_chat_cannot_request_hosted_or_claim_synthetic` | **3 passed**. Mock remained the default. The packaged app has no verifier configured and returned `401` before reading the body of a valid synthetic signed request. Signed acceptance required an isolated app with an injected verifier. HTTP clients could not select hosted inference or claim synthetic input. |
+| AI `python -W error::DeprecationWarning evaluate_providers.py` | Native mock and both mocked Groq profiles each passed **7/7 shared fixtures** and **2/2 mock-only controls**. The live hosted arm reported disabled and external API spend was USD 0. |
+| Root `git diff --check`, `git diff --cached --check`, and `git diff --check origin/develop...HEAD` | Passed. |
+
+Ready for a PR to `develop` pending joint review and hosted CI. This run covered AI and shared contract tests with synthetic fixtures. Backend database tests, live Ollama and live hosted inference were outside this verification. Signed network chat remains disabled. Clinical review remains pending before real-user use.
