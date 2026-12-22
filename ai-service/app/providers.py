@@ -1,6 +1,9 @@
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 from app.inference import InferenceCall, legacy_call
+
+PrepareJSON = Callable[[str, str, dict[str, object]], InferenceCall]
 
 
 class ChatProvider(Protocol):

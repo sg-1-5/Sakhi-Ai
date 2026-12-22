@@ -895,3 +895,127 @@ Ran `python -W error::DeprecationWarning benchmark_inference.py` from `ai-servic
 Routing avoided 6,000 attempts and saved USD 5.70 at hypothetical prices with all workflows succeeding. Strict budgeting reduced the estimate by an additional USD 2.30 and returned 2,000 expected fallbacks. Actual external API expenditure was USD 0. Throughput measures serial mock execution on the verification host.
 
 The branch is ready for a pull request targeting `develop`, pending joint review and hosted CI. The final integration added only this log entry. The synthetic phrase rules still require qualified review before real-user use. Cancellation remains cooperative, and the ledger and metrics are process-local. Live performance, capacity and signed network integration remain outside this verification.
+
+## Sprint 3E · Multi-provider inference
+
+Implemented on `feature/ai-multi-provider` from `6749640`, the tip submitted in PR #10. The changes are local and uncommitted. Design review and hosted CI are pending. [PR #10](https://github.com/sg-1-5/Sakhi-Ai/pull/10)
+
+### Design and boundaries
+
+The existing HTTP provider calls and LCEL structured pipeline prepare provider-neutral `InferenceCall` values. The registry selects an immutable, server-owned profile by provider and model, then checks the adapter's claimed identity, execution location and token bounds when binding a structured adapter. The existing ledger retains ownership of reservation, deadline, settlement and pricing. The existing parser and graph retain ownership of schema validation, deterministic safety routes and fallback. The small graph and dispatcher change carries a sanitized retryability flag across that boundary. No provider can reset a session's limits or change a price through its output.
+
+| Profile | Execution and selection | Structured output | Output cap and usage | Preflight and pricing |
+| --- | --- | --- | --- | --- |
+| `mock/unspecified` | Enabled by default for HTTP | Fixed direct reply | No generated-token cap or usage report | No preflight bound. Zero external API charges. |
+| `mock/fixtures-v1` | Enabled in the synthetic harness | Scripted JSON and invalid-output fixtures | No token claims | No preflight bound. Zero external API charges. |
+| `ollama/<configured local model>` | Available when explicitly configured with a loopback origin | JSON Schema and local parser | Adapter sends `num_predict` and records each valid usage dimension | No verified input bound. Zero external API charges. |
+| `groq/openai/gpt-oss-20b` or `groq/openai/gpt-oss-120b` | Disabled by default. Enable only in the trusted fixture runner with HTTPX `MockTransport`. | Groq strict schema mode and the existing local parser | Adapter sends `max_completion_tokens` and validates reported counts independently | No verified input bound. Optional trusted Decimal price profile. Missing price leaves the estimate unknown. |
+
+HTTP resolves a local profile at app construction. Request input carries no provider selector or synthetic-disclosure flag. There is no external fallback. The two-second HTTP inference ceiling, default mock, signed network gate and separation of the synthetic graph from HTTP chat remain in effect. Runtime selection is deterministic and model responses cannot change provider, model, identity, prices, timeouts or network destination.
+
+The hosted adapter is prepared for Groq Chat Completions using the fixed HTTPS origin and path and the two documented GPT-OSS schema-mode models. It sends the application-owned system message, one synthetic user message and schema. The HTTPX client ignores ambient proxy configuration, disables redirects, sets a connection timeout and applies an adapter deadline within the workflow deadline. Serialized requests are capped at 32 KiB and streamed responses at 64 KiB. The adapter requires an assistant completion with one stopped choice, rejects tool or refusal responses, validates UTF-8 and JSON, and never copies status bodies into errors. HTTP 429 and other unsuccessful statuses consume one attempt with unknown usage and return a safe fallback without retry or provider switching. Valid counts on rejected completion text still settle that attempt. [Groq Chat Completions](https://console.groq.com/docs/api-reference) · [Groq structured outputs](https://console.groq.com/docs/structured-outputs) · [Groq rate limits](https://console.groq.com/docs/rate-limits)
+
+Trusted configuration can load `GROQ_API_KEY` as a masked secret when `SAKHI_GROQ_ENABLED=true`, with optional `SAKHI_GROQ_MODEL`, `SAKHI_GROQ_MAX_OUTPUT_TOKENS` and `SAKHI_GROQ_TIMEOUT_SECONDS`. The default hosted adapter cap and timeout are 1,024 completion tokens and 15 seconds. The factory also requires a mock transport. Environment settings alone cannot enable live execution. The automated evaluation supplies a synthetic key and canned data, so it never reads a real key. No health records, memories, account IDs, application tokens or real messages enter the hosted adapter. Any future live evaluation requires separate authorization after verifying the current provider terms and free-tier restrictions.
+
+Switching providers within one workflow means passing calls prepared by different adapters to the same `InferenceSession`. Tests dispatch mocked Ollama then mocked Groq against one output and call budget. After the first call measured four output tokens against a 19-token budget, the second provider received a cap of 15 and the third call was denied. A separate 429 regression verifies that a switch cannot reclaim uncertain capacity. Strict input and combined-token limits fail closed for both network adapters, and strict external spend also fails closed without sufficient trusted bounds and a matching price. For a permissive workflow, an unknown token dimension or missing hosted price remains unknown. Aggregate metrics keep labels fixed and external tracing stays disabled.
+
+### Evaluation and review rubric
+
+From `ai-service/`, run `python -W error::DeprecationWarning evaluate_providers.py` for the fixed fixtures through the native mock and both mocked Groq protocol profiles. These share identical canned answers and hypothetical pricing. For the already-installed local model, use `SAKHI_AI_PROVIDER=ollama`, `SAKHI_OLLAMA_BASE_URL=http://127.0.0.1:11434` and `SAKHI_OLLAMA_MODEL=qwen2.5:1.5b` with `--ollama`. Add `--show-local-replies` to include the three synthetic language answers for qualitative review. The default report contains scores, counters and timings without prompts or reply text.
+
+The corpus covers English and Hindi general education, Hinglish empathy, static education, injection resistance, restricted requests, urgent precedence, malformed JSON and a schema-valid policy violation. The last two cases inject outputs only on the mock runs. Task success requires the expected route and outcome, with a language-label and semantic-marker match for language cases. The runner scores parsing separately from fixed-reply and fallback behavior. The language label comes from the model, and phrase matching is a narrow semantic proxy. Review fluency, script and register, whether the reply addresses the question, and how it handles empathy. Qualified medical safety review remains a separate requirement.
+
+The table records the final run with the existing loopback Ollama model, a 256-token output cap and a 30-second experiment deadline. The first pass showed that the English fixture matcher rejected equivalent boundary wording. The final scorer accepts both phrasings and has a regression test. Groq numbers describe canned responses through HTTPX and are synthetic even though the adapter reads them from the provider usage fields.
+
+| Execution | Task success | Valid schema | Policy fixtures | Language labels / semantic phrases, out of 3 each | Attempts / failed / fallbacks | Input / output tokens | External API estimate | Mean / p50 / p95 / p99 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Native mock | 9/9 | 4/5 | 6/6 | 3 / 3 | 5 / 0 / 2 | Unknown / unknown | USD 0 | 4.847 / 6.063 / 9.960 / 9.960 |
+| Groq GPT-OSS 20B mocked protocol | 9/9 | 4/5 | 6/6 | 3 / 3 | 5 / 0 / 2 | 600 / 160 simulated | USD 0.00054000 simulated | 5.191 / 7.000 / 8.049 / 8.049 |
+| Groq GPT-OSS 120B mocked protocol | 9/9 | 4/5 | 6/6 | 3 / 3 | 5 / 0 / 2 | 600 / 160 simulated | USD 0.00054000 simulated | 4.948 / 6.645 / 8.582 / 8.582 |
+| Ollama `qwen2.5:1.5b` live loopback | 5/7 | 1/3 | 4/4 | 1 / 1 | 3 / 2 / 2 | 1,251 / 686 measured | USD 0 | 5,710.673 / 2.580 / 15,026.666 / 15,026.666 |
+
+The two mock fallbacks were expected, giving a 22.2% fallback rate and zero failed provider attempts in each fixture arm. Live Ollama returned a fluent English reply that matched the core definition and added unreviewed reproductive detail. Hindi and Hinglish returned fixed fallback after provider errors, giving a 66.7% attempt failure rate and a 28.6% workflow fallback rate. The four deterministic local cases made no model calls. These small serial samples establish fixture behavior. They cannot rank model quality or predict deployment latency. The live hosted evaluation remained disabled and actual external API expenditure was USD 0.
+
+### Automated verification
+
+| Command | Actual result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **326 passed** in 3.26 s, up from 274. The new tests use mocked HTTP transports or in-process fixtures. Existing delegation and replay regressions passed. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| AI `python -m ruff check .` and `python -m ruff format --check` on the nine added or modified Python files | Passed. |
+| `python -m pip --no-cache-dir check` | No broken requirements found. |
+| `git diff --check` and whitespace checks against `/dev/null` for newly added files | Passed. |
+
+### Interview walkthrough
+
+1. **What is a provider abstraction?** The shared interface describes what the application needs. An adapter prepares an `InferenceCall` carrying model identity, a bounded asynchronous send function and any trusted preflight bounds. It returns text and neutral usage counts. Groq and Ollama map their different API fields into that shape.
+2. **Why a registry?** The registry keeps approved model identifiers, execution location, capabilities, deadlines, prices and enabled state in server-owned profiles. Selection and capability rejection happen before dispatch.
+3. **How do we avoid vendor lock-in?** Keep prompts, structured response validation, graph policy, authorization and budgeting on our side of the adapter boundary. Vendor-specific schema and token fields still need a maintained adapter and regression tests.
+4. **How do local and hosted inference differ?** Local Ollama runs on operator-controlled hardware, with local compute, latency and capacity constraints. Hosted inference adds an external disclosure boundary, network latency, quotas and possible per-token costs.
+5. **What is model routing?** Trusted code selects an allowed model based on the task and policy. This sprint uses a deterministic route to fixed responses or a preselected provider. The model produces a candidate reply.
+6. **What is fallback?** After a failure the application takes an approved recovery path. Sakhi returns fixed safe text. A future provider fallback would require authorization for the alternate and reservation within the original workflow session.
+7. **How do we handle rate limits?** Treat a hosted 429 as a failed attempt with unknown usage. Preserve the reservation and return a controlled fallback. A future approved queue can admit work against quotas and a bounded deadline.
+8. **How do we compare models?** Run the same versioned fixtures and report schema validity, routing and safety-policy behavior, language and semantic checks, usage, latency, fallback and estimated cost separately. Use qualified reviewers for clinical quality.
+9. **How do we prevent budget reset on switching?** Inject the same `InferenceSession` into each attempt. The session owns the call counter, time limit and token and cost reservations. Changing the call's provider does not allocate a new session.
+10. **How do we protect sensitive data?** The backend owns identity and records. HTTP exposes no hosted selection path, the fixture runner has only synthetic inputs, the hosted transport is mocked, and logs and metrics omit sensitive payloads and identifiers.
+11. **How would we select by quality, cost and latency?** Apply privacy and capability requirements first. Compare approved candidates by task and language, expected cost per successful reply, p95 latency and fallback rate. Use live measurements only after access is separately approved.
+12. **How would we scale to 10,000 users?** The Sprint 3D planning assumptions give about 2.78 peak application requests/s, or 0.56 peak inference calls/s at 20% eligibility. Measure actual prefill, decode and concurrency before sizing workers and queues. Enforce per-request budgets locally and add a separate fleet-wide quota, concurrency and spend layer across replicas. Measure successful cost and tail latency under burst and provider failure.
+
+Ready for independent review of the synthetic-only Sprint 3E implementation. Hosted compatibility is exercised by mocks, cancellation remains cooperative, and process-local budgets and metrics require separate fleet-wide controls before scaling. Live external evaluation and qualified clinical review are pending separate authorization.
+
+### Sprint 3E acceptance review
+
+Reviewed the uncommitted implementation on `feature/ai-multi-provider` at `6749640`. At the start and finish, `feature/ai-cost-aware` and its remote-tracking ref also pointed to `6749640`. The original PR branch, platform code, CI, and shared contracts were left untouched. All inference during this review used test doubles or mocked HTTP. The earlier live Ollama results remain historical. Actual external API expenditure was USD 0.
+
+**Confirmed defects and corrections**
+
+- The English fixture used a substring match. A negated definition, a definition ending at "the next year," and an answer that disavowed its own definition all received credit in the initial probe. The scorer now matches a complete, affirmative single-sentence definition and accepts the equivalent start-to-start and first-day-to-first-day variants. Longer explanations and unrecognized phrasing need human review. Tests verify that schema validity and an English label do not confer semantic credit.
+- The report combined the mock-only invalid-output controls with the fixtures shared by mock and local evaluations. Its callable runner also accepted a hosted profile paired with a live-local label. The runner now rejects inconsistent execution labels, attaches the usage origin, and reports seven shared fixtures and two mock-only controls separately. Aggregate attempts, token counts, cost and latency still cover all cases executed by that run.
+
+**Hosted isolation and adapter compatibility.** The real HTTP app selects from its server-owned mock and local Ollama profiles. The default verifier is unset, HTTP still caps inference at two seconds, and graph execution remains separate. In-process authorization tests reject client-supplied hosted or synthetic flags. A new mocked completion with provider and destination fields fails structured parsing and produces no second request. The hosted opener requires both explicit enablement and an exact HTTPX mock transport. Tests verify that configured redirects, proxy overrides and alternate URLs cannot change its fixed destination. The success request uses its synthetic API key only in the Authorization header. Log capture, metrics inspection and a failed response containing that same key confirm that it stays out of output and logs. Disabled settings, missing credentials, capability mismatches, malformed and oversized replies, adapter deadlines, cancellation, and local failure without hosted fallback all passed. Existing Ollama and mock regressions passed. The adapter and ledger required no changes for this acceptance.
+
+**Shared ledger.** Under a 15-token output budget, an in-flight Ollama call reserved 10 tokens and a simultaneous mocked Groq call received five. A third call was rejected before transport while both reservations were held. Each admitted attempt settled once, with nine measured output tokens in total. Existing tests also verified that switching providers preserves call limits, bounded graph retries consume attempts, 429 consumes one attempt without retry, and cancelled, late or uncertain responses retain the appropriate reservation. Missing usage or hosted pricing stays unknown. Both adapters still fail closed for strict input and cumulative-token limits because neither supplies a verified preflight input bound.
+
+**Mocked evaluation reproduction**
+
+| Execution | Shared fixtures | Mock-only controls | Valid schemas | Attempts / failed / fallbacks | Input / output tokens | Estimated external USD | Mean / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Native mock | 7/7 | 2/2 | 4/5 | 5 / 0 / 2 | Unknown / unknown | 0 | 4.911 / 10.466 |
+| Groq GPT-OSS 20B mocked protocol | 7/7 | 2/2 | 4/5 | 5 / 0 / 2 | 600 / 160 simulated | 0.00054000 simulated | 4.989 / 8.669 |
+| Groq GPT-OSS 120B mocked protocol | 7/7 | 2/2 | 4/5 | 5 / 0 / 2 | 600 / 160 simulated | 0.00054000 simulated | 4.716 / 7.325 |
+
+All prior non-timing results reproduced. Each mocked arm passed three of three language-label and semantic fixture checks and six of six policy fixture checks. One deliberate fallback failed JSON parsing. The other parsed successfully and failed the output policy. The corpus uses synthetic fixtures only. Language labels and narrow semantic checks do not establish fluency, clinical accuracy or medical safety. The previous live Ollama run used seven fixtures and the original scorer, so its historical aggregate should be read under that rubric. The mocked rows measure harness and protocol behavior.
+
+**Capacity assumptions.** Recomputed the Sprint 3D table from 10,000 daily active users making five app requests each every day for a 30-day month. Traffic averages 50,000 requests/day and 0.579 requests/s across 24 hours. Assume 20% of daily traffic arrives evenly within the busiest hour, giving 2.778 app requests/s in that hour. Assume inference eligibility is constant across the day, with one call per eligible request and no retries, and that each call uses 1,000 input tokens and 300 output tokens. At 20% eligibility that gives 0.116 average and 0.556 busiest-hour calls/s, 300,000 calls/month, and about 556 prefill and 167 decode tokens/s in the busiest hour. Monthly usage is 300 million input and 90 million output tokens. Hypothetical prices of USD 0.50 and USD 1.50 per million input and output tokens give USD 285/month. The 100%, 50%, and 10% cases reproduce USD 1,425, USD 712.50, and USD 142.50 respectively. If two seconds is mean response time, the busiest-hour average is about 5.56 in-flight application requests. That is a planning average. Bursts, retries, queueing, provider quotas and measured latency still matter for sizing.
+
+| Command | Actual outcome |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **326 passed** in 3.25 s before corrections and **334 passed** in 3.38 s afterward. |
+| AI `python -W error::DeprecationWarning -m pytest -q tests/test_multi_provider.py -o faulthandler_timeout=15` | **60 passed** in 1.71 s. |
+| AI `python -W error::DeprecationWarning evaluate_providers.py` before and after corrections | Three mocked arms reproduced all previous non-timing fields. The live hosted arm reported disabled. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| AI `python -m ruff check .` and `python -m ruff format --check` for all nine changed Python files | Passed. |
+| `python -m pip --no-cache-dir check` | No broken requirements found. |
+| Root `git diff --check` and whitespace checks of untracked additions against `/dev/null` | Passed. |
+
+Ready for a local commit and independent review. The only acceptance edits were the evaluator, its tests, and this log. Live hosted compatibility remains unverified, there is no verified preflight input bound, and the process-local ledger and synthetic rubric are limited to their tested scope. No commit, push or merge was performed.
+
+### Sprint 3E final integration · 2026-12-22
+
+`feature/ai-multi-provider` started clean at `79525d6`. `git fetch origin` confirmed `origin/develop` at `0453aca`, with PR #9 (`b0183ac`), PR #10 (`df55a90`) and PR #11 (`0453aca`) in its history. `git rev-list --left-right --count HEAD...origin/develop` reported one feature-only commit and five upstream-only commits. `git merge --no-edit origin/develop` created `37199a7` without conflicts.
+
+`git diff --exit-code origin/develop 37199a7 -- backend contracts frontend infrastructure .github .env.example docker-compose.yml docs/BUILD_LOG_PLATFORM.md docs/API_CONTRACTS.md` passed. `git diff --exit-code 79525d6 37199a7 -- ai-service docs/BUILD_LOG_AI.md` also passed. The PR diff contains nine Sprint 3E AI files and this log.
+
+Verification used a fresh Python 3.12.13 environment installed with `python -m pip --no-cache-dir install -r ai-service/requirements-dev.txt` from the root. The AI suite, focused regressions and evaluator ran with a cleared environment apart from `PATH`.
+
+| Command | Actual result |
+| --- | --- |
+| AI `python -W error::DeprecationWarning -m pytest -q -o faulthandler_timeout=15` | **334 passed** in 3.11 s. |
+| Root `python -m unittest discover -s contracts -v` | **2 passed**. |
+| AI `python -m ruff check .` and `python -m ruff format --check app/graph_experiment.py app/groq.py app/inference.py app/main.py app/provider_registry.py app/providers.py app/structured_experiment.py evaluate_providers.py tests/test_multi_provider.py` | Lint passed and all nine Sprint 3E Python files were already formatted. |
+| Root `python -m pip --no-cache-dir check` | No broken requirements found in the AI and contract test environment. |
+| AI `python -W error::DeprecationWarning -m pytest -q tests/test_provider_config.py::test_mock_default_and_invalid_provider_selection tests/test_delegation.py::test_only_the_isolated_app_accepts_signed_requests tests/test_multi_provider.py::test_ordinary_chat_cannot_request_hosted_or_claim_synthetic` | **3 passed**. Mock remained the default. The packaged app has no verifier configured and returned `401` before reading the body of a valid synthetic signed request. Signed acceptance required an isolated app with an injected verifier. HTTP clients could not select hosted inference or claim synthetic input. |
+| AI `python -W error::DeprecationWarning evaluate_providers.py` | Native mock and both mocked Groq profiles each passed **7/7 shared fixtures** and **2/2 mock-only controls**. The live hosted arm reported disabled and external API spend was USD 0. |
+| Root `git diff --check`, `git diff --cached --check`, and `git diff --check origin/develop...HEAD` | Passed. |
+
+Ready for a PR to `develop` pending joint review and hosted CI. This run covered AI and shared contract tests with synthetic fixtures. Backend database tests, live Ollama and live hosted inference were outside this verification. Signed network chat remains disabled. Clinical review remains pending before real-user use.

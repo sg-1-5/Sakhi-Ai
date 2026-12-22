@@ -141,11 +141,13 @@ class InferenceFailed(Exception):
         *,
         input_tokens: TokenCount | None = None,
         output_tokens: TokenCount | None = None,
+        retryable: bool = True,
     ) -> None:
         super().__init__("The inference attempt failed.")
         self.outcome = outcome
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
+        self.retryable = retryable
 
 
 class InferenceObserver(Protocol):
@@ -287,6 +289,7 @@ class InferenceSession:
 
         reply = ProviderReply("")
         outcome: Outcome = "error"
+        retryable = True
         task = asyncio.current_task()
         cancelling = task.cancelling() if task is not None else 0
         try:
@@ -308,6 +311,7 @@ class InferenceSession:
         except InferenceFailed as error:
             reply = ProviderReply("", error.input_tokens, error.output_tokens)
             outcome = "timeout" if error.outcome == "timeout" else "error"
+            retryable = error.retryable is True
         except TimeoutError:
             outcome = "timeout"
         except Exception:  # noqa: BLE001 -- SDK errors may carry sensitive data.
@@ -348,7 +352,7 @@ class InferenceSession:
         if outcome == "cancelled":
             raise asyncio.CancelledError
         if outcome != "success":
-            raise InferenceFailed(outcome)
+            raise InferenceFailed(outcome, retryable=retryable)
         return InferenceResult(reply.text, usage)
 
 
