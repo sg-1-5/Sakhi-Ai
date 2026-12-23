@@ -536,3 +536,58 @@ async def test_memory_path_keeps_shared_inference_budget_fail_closed() -> None:
     assert result["failure"] == "budget_exhausted"
     assert result["reply"] == FALLBACK_REPLY
     assert not calls
+
+
+@async_test
+async def test_duplicate_detection_uses_owner_and_conversation_scope() -> None:
+    gate, repo, _, _ = await setup_runtime()
+    expiry = datetime.now(UTC) + timedelta(hours=1)
+    for owner, conversation in (
+        ("synthetic-a", "synthetic-chat"),
+        ("synthetic-a", "synthetic-other"),
+        ("synthetic-b", "synthetic-chat"),
+    ):
+        await gate.grant(owner, conversation, expiry)
+    first = fixture_record("synthetic-a", "synthetic-chat", "I prefer Hindi")
+    second = fixture_record("synthetic-a", "synthetic-other", "I prefer Hindi")
+    third = fixture_record("synthetic-b", "synthetic-chat", "I prefer Hindi")
+    await repo.create(first)
+    await repo.create(second)
+    await repo.create(third)
+    assert await repo.retrieve("synthetic-a", "synthetic-chat", first.memory_id)
+    assert await repo.retrieve("synthetic-a", "synthetic-other", second.memory_id)
+    assert await repo.retrieve("synthetic-b", "synthetic-chat", third.memory_id)
+    duplicate = first.model_copy(update={"memory_id": "synthetic-a-chat-duplicate"})
+    with pytest.raises(ValueError, match="Duplicate active"):
+        await repo.create(duplicate)
+    different = fixture_record("synthetic-a", "synthetic-chat", "I prefer English")
+    await repo.create(different)
+    with pytest.raises(ValueError, match="Duplicate active"):
+        await repo.correct(
+            "synthetic-a", "synthetic-chat", different.memory_id, 1, "I prefer Hindi"
+        )
+
+
+@async_test
+async def test_concurrent_same_conversation_duplicate_and_regrant_scope() -> None:
+    gate, repo, _, runtime = await setup_runtime()
+    expiry = datetime.now(UTC) + timedelta(hours=1)
+    await gate.grant("synthetic-a", "synthetic-chat", expiry)
+    records = [
+        fixture_record("synthetic-a", "synthetic-chat", "I prefer Hindi").model_copy(
+            update={"memory_id": f"synthetic-a-chat-race-{index}"}
+        )
+        for index in range(2)
+    ]
+    results = await asyncio.gather(
+        *(repo.create(record) for record in records), return_exceptions=True
+    )
+    assert sum(isinstance(result, MemoryRecord) for result in results) == 1
+    assert sum(isinstance(result, ValueError) for result in results) == 1
+    assert await runtime.withdraw("synthetic-a", "synthetic-chat") == 1
+    await gate.grant("synthetic-a", "synthetic-chat", expiry)
+    assert (
+        await repo.create(
+            records[0].model_copy(update={"memory_id": "synthetic-a-chat-regrant"})
+        )
+    ).content == "I prefer Hindi"

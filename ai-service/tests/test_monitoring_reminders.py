@@ -1,11 +1,11 @@
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
 
 from app.monitoring import AlertDeduplicator, CycleRecord, MonitoringRequest, monitor
-from app.reminders import MockDelivery, ReminderRequest, plan_reminder
+from app.reminders import MockDelivery, ReminderPlan, ReminderRequest, plan_reminder
 
 
 def test_monitoring_urgent_first_and_missing_coverage():
@@ -103,6 +103,10 @@ def test_reminder_requires_naive_local_time_and_complete_quiet_hours():
         )
     with pytest.raises(ValidationError):
         ReminderRequest.model_validate({**values, "quiet_start": time(22)})
+    with pytest.raises(ValidationError, match="must differ"):
+        ReminderRequest.model_validate(
+            {**values, "quiet_start": time(22), "quiet_end": time(22)}
+        )
 
 
 @pytest.mark.parametrize(
@@ -165,6 +169,57 @@ def test_past_due_is_expired_even_during_quiet_hours_and_consent_blocks_delivery
     )
     assert delivery.execute(future, now_utc=future.send_at_utc, consent_active=True)
     assert not delivery.execute(future, now_utc=future.send_at_utc, consent_active=True)
+
+
+def test_reminder_delivery_cannot_precede_original_due_or_execute_expired_plan():
+    request = ReminderRequest(
+        owner_key="synthetic-owner",
+        occurrence_key="not-before-due",
+        kind="follow_up",
+        due_local=datetime(2026, 6, 1, 23),
+        timezone="Asia/Kolkata",
+        opted_in=True,
+        quiet_start=time(22),
+        quiet_end=time(7),
+    )
+    plan = plan_reminder(request, now_utc=datetime(2026, 6, 1, 12, tzinfo=UTC))
+    delivery = MockDelivery()
+    assert plan.status == "deferred"
+    assert not delivery.execute(
+        plan,
+        now_utc=datetime(2026, 6, 1, 17, 29, tzinfo=UTC),
+        consent_active=True,
+    )
+    assert delivery.execute(plan, now_utc=plan.send_at_utc, consent_active=True)
+    assert not delivery.execute(plan, now_utc=plan.send_at_utc, consent_active=True)
+    with pytest.raises(ValidationError, match="before its original due"):
+        ReminderPlan.model_validate(
+            {
+                **plan.model_dump(),
+                "send_at_utc": plan.original_due_utc - timedelta(minutes=1),
+            }
+        )
+
+
+def test_reminder_executes_at_original_due_time_when_not_deferred():
+    due = datetime(2026, 6, 1, 23)
+    request = ReminderRequest(
+        owner_key="synthetic-owner",
+        occurrence_key="exact-original-due",
+        kind="period",
+        due_local=due,
+        timezone="Asia/Kolkata",
+        opted_in=True,
+    )
+    plan = plan_reminder(request, now_utc=datetime(2026, 6, 1, 12, tzinfo=UTC))
+    assert plan.status == "scheduled"
+    delivery = MockDelivery()
+    assert not delivery.execute(
+        plan,
+        now_utc=plan.original_due_utc - timedelta(minutes=1),
+        consent_active=True,
+    )
+    assert delivery.execute(plan, now_utc=plan.original_due_utc, consent_active=True)
 
 
 @pytest.mark.parametrize(

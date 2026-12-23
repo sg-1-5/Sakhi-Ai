@@ -1776,3 +1776,26 @@ Addressed the four reproduced Person 2 findings on the requested reviewed head `
 | `git diff --check` | Passed after the final documentation updates. |
 
 The available environment is Linux, not Windows. Since the reported deadline cases pass here, their Windows-only failures may reflect timing-sensitive scheduling, but this does not rule out a Windows-only defect. Person 2 should rerun the named deadline selection on Windows. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, model weights, commits, pushes or deployments were changed.
+
+### PR #27 remaining independent re-review findings · 2026-12-24
+
+Addressed the two reproduced findings against the requested reviewed head `67f815a2cbe0be40c998688d6d23e845f51ac002`.
+
+- **Memory duplicate scope:** creation compared owner and normalized text but omitted `conversation_id`, so a preference in one conversation blocked the same preference in another conversation of the same owner. Duplicate prevention now uses the complete `(owner_id, conversation_id, casefolded content)` scope. Correction applies the same rule and excludes its own record. Retrieval/search, deletion, expiry and withdrawal were audited: reads and targeted deletion/invalidation already require owner plus conversation, and global expiry only removes expired records. Tests cover same content across conversations and owners, same-conversation duplicate rejection, independent retrieval, concurrent create serialization, correction rejection and withdrawal/re-grant behavior. Atomic lease commit remains unchanged.
+- **Quiet-hour ambiguity and due-time invariant:** equal start/end times had an undocumented interpretation and caused a 23:00 reminder to defer to 22:00 that same day. Since no approved interpretation exists, `ReminderRequest` now rejects equal endpoints. A valid plan retains `original_due_utc`; plan validation rejects a send instant before it, and `MockDelivery.execute` independently rejects execution before original due, before scheduled send time, without current consent, or after duplicate execution. Existing local-time handling still covers overnight and same-day windows, with quiet start inside and quiet end eligible. No production scheduling policy was invented.
+
+#### Verification in the permanent environment
+
+| Command/check | Actual result |
+|---|---|
+| Focused regressions: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_conversational_memory.py tests/test_monitoring_reminders.py` from `ai-service/` | **32 passed**. |
+| Full AI suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **643 passed** in 6.82 s. |
+| Preserved deadline selection: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_agent_experiment.py::test_deadlines_cancel_and_reject_late_results tests/test_inference.py::test_deadline_accounts_for_timeout_and_ignores_late_reply` | **6 passed** in 1.65 s; no deadline code changed. |
+| Shared contracts: `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Seven offline demonstrations: `demonstrate_agent.py`, `demonstrate_analytics.py`, `demonstrate_history_adapter.py`, `demonstrate_conversational_memory.py`, `demonstrate_sprint5c.py`, `demonstrate_rag.py`, `demonstrate_symptom_analytics.py` | All seven exited successfully with synthetic fixtures. |
+| Ruff lint: `~/.venvs/sakhi-ai-completion/bin/python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Changed-file formatting: `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check --no-cache app/conversational_memory.py app/reminders.py tests/test_conversational_memory.py tests/test_monitoring_reminders.py` | Four files already formatted. |
+| Dependency check: `~/.venvs/sakhi-ai-completion/bin/python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed. |
+
+Deadline behavior was not changed. This Linux run does not replace Person 2's native Windows verification of the six deadline cases. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, commit, push, merge or deployment were changed. The AI-owned changes are ready for PR #27 re-review.

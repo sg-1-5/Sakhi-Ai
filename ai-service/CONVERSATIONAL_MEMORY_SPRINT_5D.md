@@ -60,7 +60,11 @@ yield points. Direct retrieval, search, ranking and final result selection
 filter the authorized owner and exact conversation before exposing records;
 account-wide memory is not supported. Search uses bounded cosine ranking, ties
 equal scores by recency, drops nonpositive scores,
-limits result count, rejects active duplicate text and ignores stale records.
+limits result count, rejects active duplicate text within the complete
+`(owner_id, conversation_id)` scope and ignores stale records. Identical text
+may exist in another authorized conversation or under another owner. Creation
+and correction enforce this uniqueness rule; retrieval, search, deletion,
+expiry and withdrawal remain scoped to the record's owner and conversation.
 Correction increments a revision and rejects stale expected revisions.
 Withdrawal removes records and context for the authorized synthetic
 conversation; retrievals after withdrawal fail closed.

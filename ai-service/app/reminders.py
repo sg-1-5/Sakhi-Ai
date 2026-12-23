@@ -34,6 +34,8 @@ class ReminderRequest(ReminderModel):
             raise ValueError("quiet hours must be local wall times")
         if self.quiet_end is not None and self.quiet_end.tzinfo is not None:
             raise ValueError("quiet hours must be local wall times")
+        if self.quiet_start is not None and self.quiet_start == self.quiet_end:
+            raise ValueError("quiet hours start and end must differ")
         return self
 
 
@@ -43,9 +45,28 @@ class ReminderPlan(ReminderModel):
     occurrence_key: str
     kind: Literal["period", "follow_up", "observation"]
     send_at_utc: datetime | None
+    original_due_utc: datetime | None = None
     reason: Literal[
         "eligible", "quiet_hours", "opt_in_required", "consent_withdrawn", "past_due"
     ]
+
+    @model_validator(mode="after")
+    def validate_send_time(self) -> "ReminderPlan":
+        if self.status in ("scheduled", "deferred"):
+            if self.send_at_utc is None or self.original_due_utc is None:
+                raise ValueError("Scheduled reminders require original and send times")
+            if (
+                self.send_at_utc.tzinfo is None
+                or self.original_due_utc.tzinfo is None
+                or self.send_at_utc.utcoffset() is None
+                or self.original_due_utc.utcoffset() is None
+            ):
+                raise ValueError("Reminder plan times must be timezone aware")
+            if self.send_at_utc < self.original_due_utc:
+                raise ValueError(
+                    "Reminder cannot be scheduled before its original due time"
+                )
+        return self
 
 
 def _localize_strict(value: datetime, zone: ZoneInfo) -> datetime:
@@ -64,6 +85,7 @@ def _localize_strict(value: datetime, zone: ZoneInfo) -> datetime:
 
 def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPlan:
     request = ReminderRequest.model_validate(request)
+    original_due: datetime | None = None
     if not request.opted_in:
         status, reason = "denied", "opt_in_required"
     elif not request.consent_active:
@@ -77,6 +99,7 @@ def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPla
         if now_utc.tzinfo is None:
             raise ValueError("now_utc must be timezone aware")
         local = due.astimezone(zone)
+        original_due = due
         if due <= now_utc.astimezone(UTC):
             status, reason, due = "expired", "past_due", None
         else:
@@ -117,6 +140,9 @@ def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPla
         occurrence_key=request.occurrence_key,
         kind=request.kind,
         send_at_utc=due if status in ("scheduled", "deferred") else None,
+        original_due_utc=(
+            original_due if status in ("scheduled", "deferred") else None
+        ),
     )
 
 
@@ -131,10 +157,15 @@ class MockDelivery:
     def execute(
         self, plan: ReminderPlan, *, now_utc: datetime, consent_active: bool
     ) -> bool:
+        if now_utc.tzinfo is None or now_utc.utcoffset() is None:
+            return False
+        now_utc = now_utc.astimezone(UTC)
         if (
             plan.status not in ("scheduled", "deferred")
             or not consent_active
             or plan.send_at_utc is None
+            or plan.original_due_utc is None
+            or now_utc < plan.original_due_utc
             or plan.send_at_utc > now_utc
         ):
             return False

@@ -335,6 +335,7 @@ class InMemoryMemoryRepository:
                 raise ValueError("Memory identifier already exists.")
             duplicate = any(
                 r.owner_id == record.owner_id
+                and r.conversation_id == record.conversation_id
                 and r.content.casefold() == record.content.casefold()
                 and r.expires_at > datetime.now(UTC)
                 for r in self._items.values()
@@ -449,6 +450,16 @@ class InMemoryMemoryRepository:
                 raise KeyError("Memory is unavailable.")
             if record.revision != expected_revision:
                 raise ValueError("Memory revision is stale.")
+            duplicate = any(
+                other.memory_id != memory_id
+                and other.owner_id == owner_id
+                and other.conversation_id == conversation_id
+                and other.content.casefold() == bounded.casefold()
+                and other.expires_at > datetime.now(UTC)
+                for other in self._items.values()
+            )
+            if duplicate:
+                raise ValueError("Duplicate active memory content.")
             updated = record.model_copy(
                 update={"content": bounded, "revision": record.revision + 1}
             )
