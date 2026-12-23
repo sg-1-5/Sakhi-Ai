@@ -12,6 +12,11 @@ from langsmith import tracing_context
 from pydantic import ValidationError
 
 from app.chat_schemas import ChatInput
+from app.conversational_memory import (
+    AuthorizationDenied,
+    MemoryRuntime,
+    render_untrusted_context,
+)
 from app.inference import (
     BudgetExhausted,
     InferenceBudget,
@@ -286,3 +291,67 @@ class SyntheticChatWorkflow:
                 return await self._graph.ainvoke({"content": content})
         finally:
             _SESSION.reset(token)
+
+    async def ainvoke_with_memory(
+        self,
+        content: str,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        runtime: MemoryRuntime,
+    ) -> WorkflowResult:
+        """Offline opt-in memory path; the signed HTTP route never calls this."""
+        try:
+            message = ChatInput(content=content)
+            message.content.encode("utf-8")
+        except (ValidationError, UnicodeError):
+            return await self.ainvoke(content)
+
+        # Urgent and restricted routes execute before authorization or retrieval.
+        route = await _input_policy({"content": message.content})
+        if route["route"] != "general":
+            return await self.ainvoke(message.content)
+
+        try:
+            lease = await runtime.gate.check(owner_id, conversation_id)
+        except AuthorizationDenied:
+            # Missing memory authorization yields ordinary stateless synthetic behavior.
+            return await self.ainvoke(message.content)
+
+        try:
+            context = await runtime.contexts.get(owner_id, conversation_id)
+            memories = await runtime.repository.search(
+                owner_id, conversation_id, message.content, limit=5
+            )
+            untrusted = render_untrusted_context(context, memories)
+            if len(untrusted) + len(message.content) > 4000:
+                untrusted = ""
+            combined = f"{untrusted}{message.content}" if untrusted else message.content
+            result = await self.ainvoke(combined)
+            if not await runtime.gate.recheck(lease):
+                raise AuthorizationDenied("Authorization changed before delivery.")
+            await runtime.contexts.append(
+                owner_id,
+                conversation_id,
+                "user",
+                message.content,
+                expires_at=lease.expires_at,
+                expected_lease=lease,
+            )
+            await runtime.contexts.append(
+                owner_id,
+                conversation_id,
+                "assistant",
+                result["reply"],
+                expires_at=lease.expires_at,
+                expected_lease=lease,
+            )
+            if not await runtime.gate.recheck(lease):
+                raise AuthorizationDenied("Authorization changed before delivery.")
+            return result
+        except AuthorizationDenied:
+            return {
+                "route": "general",
+                "reply": FALLBACK_REPLY,
+                "failure": "provider_error",
+            }
