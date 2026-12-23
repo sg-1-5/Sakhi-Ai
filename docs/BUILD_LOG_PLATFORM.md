@@ -587,3 +587,24 @@ The first automated WCAG A/AA scan found **four** mobile text contrast failures 
 | `git diff --check` and trailing-whitespace check of new frontend files | Both passed after this log update. |
 
 Remaining limits: no full Docker Compose runtime test, HTTPS production-cookie browser test, external proxy/APM telemetry review, or comprehensive assistive-technology audit was run. Production requires the browser-visible origin in backend `AUTH_ALLOWED_ORIGINS` and verification that proxies do not log sensitive cycle-history query values. The Compose frontend environment change still needs shared infrastructure review. No backend, AI-service or shared-contract source changed; no commit, push or merge was made.
+
+## PR #24 review corrections — 2026-12-23
+
+Returned to the clean `feature/platform-dashboard` worktree at reviewed head `4595cee`; the Sprint 3B calendar worktree and original cycle-history checkout were not changed. Person 1's high finding was confirmed: the frontend Docker whitelist omitted `lib/`, even though `/login` and `/dashboard` import `lib/api.ts`. Added only `!lib/` and `!lib/**`; `frontend/lib/` currently contains just `api.ts`, while the leading `*` still excludes secrets and unrelated files. A focused test checks the whitelist. The final local production build succeeded and direct requests to `/login` and `/dashboard` each returned HTTP 200. A Docker image build and container route check remain necessary because the Docker Desktop Linux engine was unavailable.
+
+The exact mocked 2.5-second `expires_at` scenario redirected and cleared records **even before** this correction, so the reviewer's visible-page failure could not be reproduced in that local run. An expanded controlled browser test did reproduce a related security defect: a pending second history page after expiry had **two history starts, zero cancellation signals and zero aborts**. Implemented explicit cancellation of initial/session and history requests, a generation guard against late responses, denial before history loading for an already-expired session, wall-clock expiry checks on timer, focus, page show and visibility return, and clearing of record, editor, date-filter, notice and idempotency state before redirect. Late mutation responses cannot trigger a history reload or restore sensitive UI state. The reviewer-style reload with a 2.5-second response now clears records and reaches `/login` within six seconds. This is an independently verified lifecycle correction; the precise cause of Person 1's original visual failure remains unconfirmed.
+
+Person 1's low backend privacy note was confirmed by inspection: `HistoryAccessLogRedaction` removes cycle-history query strings, but Uvicorn mutation access paths can contain period UUIDs. This predates Sprint 3A and needs a separate backend privacy change; no backend file was edited here.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **11 passed, 0 failed, 0 skipped**; includes Docker context and AbortSignal forwarding tests. |
+| `npm run test:expiry-e2e` with installed Chrome | **5 focused browser cases passed, 0 failed**: 2.5-second expiry, reviewer reload, already-expired denial, pending-history cancellation and late-mutation response. |
+| `npm run test:e2e` with production Next, restricted-role backend and fresh disposable PostgreSQL 17 | **15 browser steps passed, 0 failed**, including real registration/login, period writes, logout, CSRF/Origin, accessibility and forced database-session expiry. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | Passed on final source. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` on disposable `sakhi_dashboard_test` | Passed through `20261212_04`. |
+| `docker compose config --quiet` with synthetic values | Passed. `docker info` could not find the Docker Desktop Linux engine, so full Compose startup and image route checks were unavailable. |
+| `git diff --check` and new-test whitespace check | Passed after this log update. |
+
+The isolated PostgreSQL cluster used loopback port 15433, synthetic roles and a new `_test` database. Its log contained no synthetic account email or period date; the browser suite confirmed no sensitive values in storage or console and `no-store` on observed API responses. Both local servers and the cluster were stopped and its verified temporary directory removed. Existing development data and volumes were untouched. Person 1 should rerun the Docker image `/login` and `/dashboard` checks plus the original near-future browser repro before re-review. No commit, push or merge was made.
