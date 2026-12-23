@@ -18,7 +18,7 @@ def main() -> None:
         for chunk in ingest_document(document, approvals)
     )
     index = InMemoryKnowledgeIndex(chunks, None)
-    registry = synthetic_rag_registry(index)
+    registry = synthetic_rag_registry(index, source_registry=approvals)
     tool = registry.get("medical_knowledge_search")
     assert tool is not None
     for query in (
