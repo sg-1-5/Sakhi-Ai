@@ -1,11 +1,18 @@
 import asyncio
+import logging
 import os
+import uuid
+from types import SimpleNamespace
 
 import anyio
 import anyio.lowlevel
 import pytest
-from fastapi import Response
+from fastapi import HTTPException, Request, Response
+from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from app.access_log import install_history_access_log_redaction
 from app.auth import (
     csrf_for_session,
     enforce_auth_rate_limit,
@@ -17,7 +24,11 @@ from app.auth import (
     verify_password,
 )
 from app.config import Settings, SettingsConfigurationError, get_settings
+from app.consents import is_current_consent_policy
+from app.main import application_error, unavailable_database
 from app.models import Account
+from app.routes_consents import ConsentChange
+from app.routes_cycle_history import cycle_history
 
 
 def settings() -> Settings:
@@ -37,7 +48,12 @@ def test_argon2id_hashing_and_verification() -> None:
     assert password_hash.startswith("$argon2id$")
     assert valid
     assert not rehash
-    assert asyncio.run(verify_password(password_hash, "wrong-password-2030", configured))[0] is False
+    assert (
+        asyncio.run(verify_password(password_hash, "wrong-password-2030", configured))[
+            0
+        ]
+        is False
+    )
 
 
 def test_session_and_csrf_tokens_are_not_plaintext_storage_values() -> None:
@@ -71,10 +87,20 @@ def test_production_session_cookie_is_secure_http_only_and_lax() -> None:
         environment="production",
         auth_allowed_origins="https://app.example.test",
     )
-    issue_session(response, Account(email="cookie@example.test", password_hash="synthetic"), Recorder(), production)
+    issue_session(
+        response,
+        Account(email="cookie@example.test", password_hash="synthetic"),
+        Recorder(),
+        production,
+    )
 
     cookie = response.headers["set-cookie"].lower()
-    assert added and "secure" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+    assert (
+        added
+        and "secure" in cookie
+        and "httponly" in cookie
+        and "samesite=lax" in cookie
+    )
 
 
 def test_production_rejects_non_https_allowed_origins() -> None:
@@ -155,3 +181,110 @@ def test_invalid_server_configuration_does_not_include_secret(monkeypatch) -> No
         get_settings.cache_clear()
         os.environ.pop("DATABASE_URL", None)
         os.environ.pop("AUTH_SECRET_KEY", None)
+
+
+@pytest.mark.parametrize("value", ["true", "false", 0, 1])
+def test_consent_granted_requires_a_json_boolean(value: object) -> None:
+    with pytest.raises(ValidationError):
+        ConsentChange.model_validate(
+            {"scope": "semantic_memory", "granted": value, "policy_version": "v1"}
+        )
+
+
+def test_consent_policy_versions_are_server_owned() -> None:
+    assert is_current_consent_policy("semantic_memory", "v1")
+    assert not is_current_consent_policy("semantic_memory", "unrecognized")
+
+
+def test_application_errors_are_not_cached() -> None:
+    request = Request({"type": "http", "headers": []})
+    response = asyncio.run(application_error(request, HTTPException(status_code=409)))
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_history_access_log_redacts_query_string() -> None:
+    install_history_access_log_redaction()
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        (
+            "127.0.0.1",
+            "GET",
+            "/api/v1/cycles?from_date=2020-01-01&cursor=private",
+            "1.1",
+            200,
+        ),
+        None,
+    )
+    for filter_ in logging.getLogger("uvicorn.access").filters:
+        filter_.filter(record)
+    assert "2020" not in record.getMessage()
+    assert "private" not in record.getMessage()
+    assert "/api/v1/cycles HTTP/1.1" in record.getMessage()
+
+
+@pytest.mark.parametrize("pool_timeout", [False, True])
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_cycle_history_database_failures_are_sanitized_and_release_session(
+    pool_timeout: bool, rollback_fails: bool
+) -> None:
+    class FailingSession:
+        rolled_back = False
+        invalidated = False
+
+        def scalars(self, _query):
+            if pool_timeout:
+                raise PoolTimeoutError("synthetic private pool detail")
+            raise OperationalError(
+                "SELECT synthetic private query", {}, RuntimeError("private")
+            )
+
+        def rollback(self):
+            self.rolled_back = True
+            if rollback_fails:
+                raise OperationalError("ROLLBACK", {}, RuntimeError("private"))
+
+        def invalidate(self):
+            self.invalidated = True
+
+    db = FailingSession()
+    context = SimpleNamespace(account=SimpleNamespace(id=uuid.uuid4()))
+    with pytest.raises(HTTPException) as caught:
+        cycle_history(
+            Response(),
+            limit=20,
+            cursor=None,
+            from_date=None,
+            through_date=None,
+            context=context,
+            db=db,
+            settings=settings(),
+        )
+    assert caught.value.status_code == 503
+    assert caught.value.detail == "service_unavailable"
+    assert caught.value.headers == {"Retry-After": "1"}
+    assert db.rolled_back
+    assert db.invalidated is rollback_fails
+    rendered = asyncio.run(
+        application_error(Request({"type": "http", "headers": []}), caught.value)
+    )
+    assert rendered.headers["cache-control"] == "no-store"
+    assert rendered.headers["retry-after"] == "1"
+    assert "private" not in rendered.body.decode()
+    assert "SELECT" not in rendered.body.decode()
+
+
+def test_authentication_database_failure_is_sanitized() -> None:
+    error = OperationalError(
+        "SELECT private", {}, RuntimeError("synthetic private detail")
+    )
+    response = asyncio.run(
+        unavailable_database(Request({"type": "http", "headers": []}), error)
+    )
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["retry-after"] == "1"
+    assert "private" not in response.body.decode()

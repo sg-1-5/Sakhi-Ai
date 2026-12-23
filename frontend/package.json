@@ -2,12 +2,20 @@
   "name": "sakhi-ai-frontend",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": ">=22" },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "node tests/api.test.mjs && node tests/calendar-analytics.test.mjs",
+    "test:e2e": "node tests/dashboard.e2e.mjs",
+    "test:calendar-e2e": "node tests/calendar.e2e.mjs",
+    "test:expiry-e2e": "node tests/session-expiry.e2e.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "next": "^16.2.0",
@@ -19,8 +27,10 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "axe-core": "4.14.1",
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.2.0",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0"
   }

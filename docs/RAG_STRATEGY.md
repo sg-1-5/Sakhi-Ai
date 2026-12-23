@@ -9,3 +9,7 @@ Build a source manifest before ingesting text. Candidate material includes verif
 5. Compare Recall@k, MRR, citation accuracy, claim support and appropriate abstention with a fixed synthetic query set. Test stale or poisoned content, disagreement, unsupported claims and language mismatch.
 
 Source permission, corpus review cadence, embedding model and validation thresholds remain open. No ingestion occurs in Phase 0.
+
+## Sprint 5A foundation
+
+`ai-service/app/medical_knowledge.py` now supplies typed provenance, exact-source approval, bounded normalization/chunking, synthetic-only in-memory keyword/vector retrieval, untrusted-evidence framing and strict citation-span validation. `app/rag_tools.py` is an opt-in registry for synthetic fixtures only; default chat remains closed and does not include this tool. The candidate source list and current limitations are documented in [`MEDICAL_RAG_SPRINT_5A.md`](../ai-service/MEDICAL_RAG_SPRINT_5A.md). No public medical content has been ingested, no source is clinically approved, and this foundation does not enable medical answers or real-user use.

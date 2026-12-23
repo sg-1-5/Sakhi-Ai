@@ -240,3 +240,431 @@ Addressed the authentication acceptance review findings without modifying `ai-se
 | Ruff, production-mode Compose config, `git diff --check` | Passed. |
 
 GitHub CLI and browser automation access were unavailable on this workstation, so the open PR base could not be changed programmatically. Retarget it from `main` to `develop` in GitHub before re-requesting review. Hosted CI must be rerun after these changes are committed and pushed.
+
+## Sprint 2B consent management · 2026-12-13
+
+Implemented authenticated, append-only consent management on `feature/platform-consent` without modifying `ai-service/`, shared OpenAPI, frontend code, or database permissions. The existing contract defines effective-state `GET /api/v1/consents` and idempotent state-changing `PUT /api/v1/consents`; it defines no separate history endpoint. Historical `consent_events` remain preserved in PostgreSQL for authorized internal/audit use.
+
+- Every consent change derives the account only from the verified session, enforces Origin plus session-bound CSRF, and appends a new event with a server timestamp. Reads and responses use `Cache-Control: no-store`.
+- Effective state chooses the highest per-account/per-scope revision, with UUID as deterministic tie-breaker. Missing or withdrawn scope denies use. `has_affirmative_consent()` is reusable for future backend health processing, AI delegation, and memory work.
+- Per-account/scope PostgreSQL transaction advisory locks serialize concurrent changes. The handler calculates the next revision only after acquiring that lock and stores the idempotency result in the same transaction.
+- Idempotent replays return the original response; a changed request fingerprint returns `409`. The keyed fingerprint includes only canonical consent data and contains no session credential or sensitive health content.
+- AI-specific consent purposes are not added here. Any purpose beyond the approved `semantic_memory`, `reminders`, and `history_retention` scopes—including AI-processing/delegation—requires joint platform/AI contract and privacy review.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Full restricted-role PostgreSQL backend suite | **31 passed, 0 failed, 0 skipped** in **12.32 s**. Includes consent default denial, grant/withdraw/re-grant, deterministic revisions, replay, account isolation, CSRF/Origin denial, concurrency serialization, append-only history, and prior authentication/permission regressions. |
+| Shared contract tests | **2 passed** in **0.029 s**. |
+| `python -m ruff check app tests alembic` | Passed. |
+| `docker compose config --quiet` and `git diff --check` | Passed. |
+
+Remaining limitations: the in-process rate limiter is not distributed across replicas; public deployment needs a shared edge/application limiter and review-approved retention/purge orchestration. Consent history is deliberately not exposed as a new public endpoint because the shared contract does not define one.
+
+## Sprint 2B consent acceptance review · 2026-12-13
+
+Focused review found no confirmed consent integrity or authorization defect. Added regressions for an old idempotent grant replay after later state changes and for reuse of the same idempotency key with a different consent scope. The former returns only its durable historical response and does not append or change effective state; the latter returns `409`.
+
+| Acceptance check | Actual outcome |
+| --- | --- |
+| Effective state / default denial | Passed: absence is denied by `has_affirmative_consent`; effective rows are ordered by revision and UUID tie-breaker. |
+| Concurrent updates and advisory locks | Passed: separate request sessions produced revisions 1 and 2 under PostgreSQL transaction advisory locking. The PostgreSQL `pg_advisory_xact_lock` scope is database-wide across connections/processes and releases on transaction completion. |
+| Atomic idempotency and replay | Passed: consent event plus replay record share one transaction; same key/different scope conflicts, and old replay creates no new event. |
+| Authentication boundaries | Passed: session-derived identity, CSRF, Origin, expiry/revocation, and cross-account isolation regressions remain covered. |
+| Consent-history permissions | Passed through existing restricted-runtime tests: UPDATE, DELETE, and TRUNCATE are denied; ordinary runtime account DELETE is denied, preventing indirect cascade deletion. |
+| Final verification | **31 passed, 0 failed, 0 skipped** in **13.42 s**; shared contract tests **2 passed** in **0.025 s**; Ruff and `git diff --check` passed. |
+
+`feature/platform-auth` remains unchanged by this consent branch. PR #6 was not modified. The branch is ready for a local commit after normal reviewer approval; hosted CI still requires a push and rerun.
+
+## Consent integration verification — 2026-12-13
+
+Verified merged `feature/platform-consent` commit `806949a` against `origin/develop` `869f624` using a newly created disposable PostgreSQL 16 container with restricted synthetic migration and runtime roles. No existing development database, volume, shared contract, or AI-owned source file was changed. The branch diff contains only the consent service/routes, backend test coverage, backend route registration, and this platform build log.
+
+Two integration defects were found and corrected. Concurrent consent requests for different scopes use different advisory locks. If they reused the same idempotency key, one transaction could win the shared `(account_id, operation, key)` uniqueness race and the loser could raise an uncaught replay-fingerprint `ValueError` after rollback. `routes_consents.py` now maps that race to the contract-compatible `409 idempotency_conflict`; the focused regression verifies one `200`, one `409`, and only one appended event. The complete backend run also exposed a `Retry-After: 61` result for a 60-second authentication rate-limit window. `auth.py` now uses a ceiling of the remaining window rather than floor-plus-one, preserving enforcement and returning the correct bounded retry interval.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete restricted-role PostgreSQL backend suite | **32 passed, 0 failed, 0 skipped** in **13.01 s**. Covers default denial; grant, withdrawal and re-grant; concurrent revision serialization; same-key cross-scope race handling; idempotent historical replay; atomic rollback; isolation; CSRF, Origin, expiry and revocation; append-only permission boundaries; and authentication rate-limit behavior. |
+| Shared contract tests | **2 passed** in **0.026 s**. |
+| Existing merged AI-service regression suite | **34 passed** in **2.01 s**. |
+| Backend and AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Compose configuration and isolated full-stack smoke | Passed. A uniquely named Compose project on alternate loopback ports built all images; PostgreSQL, backend, AI service, and frontend were healthy; both health endpoints and the frontend title check passed. Test containers and network were removed without touching development resources. |
+
+Remaining deployment limitations are unchanged: the authentication rate limiter is process-local, and consent enforcement for future AI delegation requires joint platform/AI approval of an approved purpose, signing boundary, durable replay store, and processing/retention policy. No public consent-history endpoint was added because the shared contract does not define one.
+
+## Consent PR review corrections — 2026-12-15
+
+Addressed the required consent review corrections on `feature/platform-consent` without modifying shared contracts or AI-owned code.
+
+- Server-owned current policy versions are now defined per approved scope. The consent route rejects an unsupported supplied version with sanitized `422`, and `has_affirmative_consent()` fails closed for historical grants that no longer match the current version.
+- `granted` now uses Pydantic `StrictBool`; JSON strings and numbers cannot become affirmative consent through coercion.
+- Advisory locking sets a transaction-local PostgreSQL `lock_timeout` from `CONSENT_LOCK_TIMEOUT_SECONDS` (default five seconds). A timed-out lock rolls back and returns sanitized retryable `503 consent_unavailable` with `Retry-After: 1`.
+- Common backend error envelopes now set `Cache-Control: no-store`, which covers consent authentication, validation, and conflict failures as well as successful consent responses.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Restricted-role PostgreSQL backend suite | **32 passed, 0 failed, 0 skipped** in **24.20 s**. |
+| Focused host primitive/health suite | **16 passed** in **6.85 s**, including strict consent boolean, current-policy, and no-store regressions. |
+| Backend Ruff | Passed. |
+
+## Consent PR #9 final verification — 2026-12-15
+
+Verified the uncommitted consent review corrections in an isolated detached worktree using a newly created disposable PostgreSQL 16 container on a loopback-only alternate port. The test database used synthetic migration and restricted runtime roles; no development database, development volume, shared contract, or AI-owned source file was changed.
+
+- The OpenAPI `setConsent` operation requires the current policy version and explicitly permits `503`; its fixtures and examples use `v1`. The implemented server-owned mapping is therefore `v1` for the three existing approved scopes. There is **no separate policy decision record that formally approves `v1`** in the repository, so joint platform/privacy approval must name that mapping (and its change process) before a production policy change.
+- A current `v1` grant succeeds. A supplied `v0` version is rejected with sanitized `422 unsupported_policy_version`; persisted old-version affirmative events fail closed in `has_affirmative_consent()`. Withdrawal remains available using the current version, and an old idempotent grant replay returns only its historical receipt without appending an event or restoring the withdrawn effective state.
+- A separate runtime connection held the exact transaction advisory lock while an authenticated competing request waited for the configured one-second test deadline. It returned `503 consent_unavailable`, `Retry-After: 1`, and `Cache-Control: no-store` after about one second. No consent event or `consents.set` idempotency record was committed. Releasing the lock allowed the same retry to succeed at revision 1, demonstrating transaction rollback and request-session/pool recovery.
+- `503` and `Retry-After` are contract-compatible: OpenAPI defines `503` for `setConsent`, and it does not prohibit additional response headers. `Cache-Control: no-store` was verified on success, malformed/unsupported-version validation, unauthenticated access, CSRF and Origin denial, idempotency conflict, and lock-timeout responses.
+- Compose now passes the documented `CONSENT_LOCK_TIMEOUT_SECONDS` setting to the backend (default `5`), so deployments can configure the bounded lock deadline rather than being limited to the code default.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused policy/replay and separate-connection advisory-lock regressions | **2 passed** in **9.65 s**. |
+| Complete restricted-role PostgreSQL backend suite | **40 passed, 0 failed, 0 skipped** in **22.62 s**. |
+| Shared contract tests | **2 passed** in **0.032 s**. |
+| Backend and consent-branch AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Latest merged AI suite at `origin/develop` `96d0ee7` | **191 passed** in **3.47 s**; Ruff passed in an isolated temporary worktree. The consent branch's older merged AI checkout has **34 passed** tests. |
+| Compose validation and isolated full-stack smoke | Passed. A distinct Compose project on alternate loopback ports made PostgreSQL, backend, AI service, and frontend healthy; both API health endpoints returned their expected identities and the frontend title check passed. Its exact containers, network, and newly created volume were removed. |
+
+The review fixes are ready for a local commit. Before final PR approval, merge or rebase the consent branch onto current `origin/develop` `96d0ee7` and repeat the integration checks; that integration step is intentionally not performed here. The formal owner and lifecycle for current consent-policy versions remains a joint platform/privacy decision.
+
+## Consent PR #9 integration finalization — 2026-12-15
+
+Committed the nine verified consent/platform files as `3936d9f` (`Fix consent policy validation, strict inputs and bounded advisory locks`), then merged the current `origin/develop` `96d0ee7` into `feature/platform-consent` without conflicts. The merge preserved the AI Sprint 3A implementation unchanged; no AI-owned file was edited by the platform work.
+
+The final branch diff against `origin/develop` contains only the consent implementation and review hardening, their backend tests, platform configuration/documentation, and the already-reviewed authentication rate-limit correction carried by the consent branch. The OpenAPI `setConsent` operation explicitly allows `503`; `Retry-After` is an additive standard response header and is contract-compatible. Current-version withdrawal remains available after a policy upgrade; old affirmative events deny authorization, and historical receipts do not establish current consent.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete restricted-role PostgreSQL backend suite | **40 passed, 0 failed, 0 skipped** in **15.81 s**. |
+| Complete merged AI regression suite | **191 passed** in **4.59 s**. |
+| Shared contract tests | **2 passed** in **0.029 s**. |
+| Backend and AI Ruff; `pip check`; `git diff --check` | Passed. |
+| Compose validation and final isolated full-stack smoke | Passed. A unique Compose project on alternate loopback ports made PostgreSQL, backend, AI service, and frontend healthy; both API health endpoints and the frontend title check passed. |
+
+The smoke project uses only a newly created volume and will be removed after verification. The formal owner and lifecycle of consent-policy versions are still awaiting explicit joint platform/privacy approval, so `docs/DECISIONS.md` was intentionally not changed.
+
+## Sprint 2C period tracking APIs — 2026-12-13
+
+Added the contract-defined authenticated period start, end, correction, and deletion routes. The existing `periods` model and its unique-start, date-order, and PostgreSQL exclusion constraints were reused; no migration was needed. The contract defines no public period history or individual-record GET endpoint, so none was invented. Period CRUD remains available to the authenticated owner for correction and deletion; `history_retention` is reserved for future downstream retention/AI use and does not block those privacy rights.
+
+Period business logic is in `app/periods.py`; route handlers enforce verified-session ownership, Origin and CSRF, scoped durable idempotency, `If-Match` revision checks for deletion, row locks for owned updates, and `Cache-Control: no-store`. PostgreSQL exclusion violations map to sanitized `409` responses. A rollback-state defect found during overlap testing was fixed by retaining the verified account ID before any flush can fail.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete restricted-role PostgreSQL backend suite | **33 passed, 0 failed, 0 skipped** in **14.56 s**. |
+| Backend Ruff | Passed. |
+
+## Sprint 2C final acceptance — 2026-12-14
+
+Reviewed period concurrency and integrity without changing the schema. The period service relies on PostgreSQL's account-scoped exclusion constraint as the final guard against concurrent overlapping or ongoing records, while owned end/correction/deletion operations lock the row and enforce revisions. Durable idempotency is scoped by account and operation (including the period ID for mutations), so identical completed requests replay and changed requests conflict. Historical delete replay remains possible because the idempotency result is checked before the owned-row lookup.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Targeted AI regression | `python -m pytest -q tests -p no:cacheprovider` from `ai-service`: **34 passed** in **2.29 s**. This avoids the inaccessible unrelated cache directory. |
+| AI Ruff | Passed. |
+| Compose configuration and isolated smoke | Passed. A unique Compose project on alternate loopback ports built all services; PostgreSQL, backend, AI service, and frontend became healthy; both health endpoints and the frontend title check passed. |
+
+No further period integrity defect was found. The existing backend integration test covers idempotent replay, overlap rejection, completion, correction, stale-revision protection through the contract's `If-Match`/`expected_revision` checks, cross-account denial, and delete replay. Full concurrency stress across separate processes remains an appropriate hosted-CI or future acceptance extension; the database constraints and transaction locks are already process-independent.
+
+## Period tracking integration merge verification — 2026-12-15
+
+Resolved the `feature/platform-period-tracking` integration merge with current `develop` by retaining both the finalized consent policy/advisory-lock regressions and the period route regression. No production route or schema change was made during conflict resolution. The authoritative consent-policy lifecycle remains an outstanding joint platform/privacy decision; it was not independently added to `docs/DECISIONS.md`.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Complete merged restricted-role PostgreSQL backend suite | **41 passed, 0 failed, 0 skipped** in **25.46 s**. Includes period creation, idempotent replay, overlap rejection, completion, correction, deletion, cross-account denial, revision enforcement, consent policy/replay/timeout protections, and existing authentication regressions. |
+| Backend Ruff and staged `git diff --check` | Passed. |
+
+| Isolated authenticated period smoke | Passed against the disposable Compose backend: registration **201/201**, login **200/200**, period creation **201**, idempotent replay **201**, overlap rejection **409**, completion **200**, correction **200**, cross-account correction **404**, and deletion **204**. The backend health check returned **200**. |
+
+## Period tracking review-fix regression verification — 2026-12-16
+
+Ran only the requested backend regression phase against a new disposable PostgreSQL 16 database on a loopback-only port, using synthetic migration and restricted runtime roles. Existing development databases, volumes, AI-owned code, contracts, and Compose services were not used or changed.
+
+- Added controlled-concurrency regressions for identical period start, end, correction, and deletion requests. Each pair receives the original durable success receipt; changed payloads using the same key return `409`, deletion receipts remain replayable, and competing distinct correction keys yield one success and one stale-revision `409`.
+- Added a separate-connection advisory-lock regression. A held operation-key lock returns `503 period_unavailable` after the configured one-second deadline with `Retry-After: 1` and `Cache-Control: no-store`; no period or operation receipt is committed. Releasing the transaction lock permits a successful retry, demonstrating rollback and request-connection recovery.
+- Added strict input and temporal regressions. Numeric and boolean dates, numeric timestamp strings, date-time strings, invalid calendar dates, invalid IANA zones, future observations, and boolean/string/floating revisions return `422` without a successful mutation or idempotency receipt. A frozen-clock test confirms that the trusted clock is interpreted in the applicable IANA record timezone around a calendar-day boundary.
+- The Windows-host regression used Python `zoneinfo` successfully, and an existing backend Docker image resolved `Asia/Kolkata`, `Pacific/Kiritimati`, and `America/Los_Angeles`; the required IANA timezone data is available in both checked environments.
+- Corrected the earlier route fixture dates from future `2030` observations to historical synthetic `2020` observations, so the pre-existing period route regression continues to test its intended behavior under the new future-date protection.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused PostgreSQL period regressions | **4 passed, 0 failed, 0 skipped** in **8.25 s**. |
+| Complete restricted-role PostgreSQL database suite | **29 passed, 0 failed, 0 skipped** in **18.61 s**. |
+| Backend Ruff (`app`, `tests`) | Passed. |
+| Changed-file Ruff formatting | Passed: `periods.py`, `routes_periods.py`, and `test_database.py` are formatted. |
+| `git diff --check` | Passed. |
+
+The prior historical log count of 41 refers to the then-merged integration tree; this checkout's actual current `test_database.py` collection is 29 tests, and none were skipped. The scope of this phase intentionally excludes AI tests and full-stack Compose smoke verification.
+
+## Final period tracking review verification — 2026-12-16
+
+Reconciled the apparent backend-test count discrepancy. The earlier **41** was the complete backend suite at that revision: **25** restricted-role database cases plus **16** host primitive/health cases. The review adds four database regressions, so the current collected backend suite is **45** total: **29** database cases plus the unchanged **16** host cases. No authentication, consent, or prior period test was removed; the database collection grew from 25 to 29, while the host collection remains 16.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Host primitive and health tests | **16 passed, 0 failed** in **2.81 s**. |
+| Current complete backend collection | **45 tests**: 29 restricted-role database and 16 host. |
+| Shared contract tests | **2 passed** in **0.030 s**. |
+| Complete merged AI suite | **274 passed** in **8.20 s**. |
+| Backend and AI Ruff; changed-file formatting; backend and AI `pip check` | Passed. Ruff reported only inaccessible unrelated cache-directory warnings. |
+| Compose configuration and migrations | Passed in a uniquely named isolated Compose project. Alembic applied revisions `20261212_01` through `20261212_04` to its new disposable volume. |
+| Authenticated Compose smoke | Passed. Backend/AI/frontend health **200/200/200**; registration **201/201**; login **200/200**; period start/replay **201/201**; overlap **409**; future date **422**; invalid timezone **422**; completion **200**; correction **200**; string revision **422**; cross-account update **404**; deletion/replay **204/204**. |
+| `git diff --check` | Passed. |
+
+The period endpoints explicitly allow `503` in the shared OpenAPI `Error503` responses. The normative contract also calls for `Retry-After` on temporary `503` and `no-store` for health-record/auth responses; `period_unavailable`, `Retry-After: 1`, and `Cache-Control: no-store` are therefore contract-compatible and need no shared-contract change. Strict `YYYY-MM-DD` parsing and trusted-clock IANA-zone validation implement the documented requirement that calendar dates use the event timezone and disallow future local observations.
+
+GitHub CLI is not installed on this workstation, so the PR base cannot be verified locally through `gh`. Confirm manually in GitHub that the period-tracking PR targets `develop`, not `main`, before requesting review.
+
+## Sprint 2D cycle-history contract proposal — 2026-12-22
+
+Created `feature/platform-cycle-history-contract` from local `develop` at `0453aca` with a clean starting tree, leaving the completed period-tracking branch unchanged. Person 1 approved the design in principle. Recorded ADR-009 with that status and prepared the shared OpenAPI and fixture changes for both developers' exact-contract review. No endpoint, migration, AI-owned source, or runtime behavior changed.
+
+The proposal reuses authenticated `GET /api/v1/cycles`, adds inclusive `from_date` and `through_date` start-date filters, specifies descending `(start_date, id)` keyset order and account/filter/effective-limit cursor binding, preserves nullable end dates, and requires `no-store` and sanitized cursor errors. Documentation separates users' own history from future consented, delegated AI retrieval and specifies an analytics adapter limited to 12 chronological observations with a separate trusted `as_of`. The consent policy-version lifecycle remains a separate open joint decision.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed, 0 skipped. Includes new cycle-history contract assertions. |
+| `python -m ruff check contracts/test_contract.py` | Passed after formatting and simplifying the new fixture loop. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both JSON files parsed successfully. |
+| `git diff --check` | Passed before build-log update; final whitespace check follows. |
+
+These are schema/fixture checks only. Runtime behavior, database queries and security responses require implementation tests after joint contract review.
+
+## Sprint 2D contract cross-review corrections — 2026-12-22
+
+Used a separate worktree on `feature/platform-cycle-history-contract` at `d51c840`, leaving the uncommitted `feature/platform-cycle-history-api` draft untouched. PR #13's exact hosted review text could not be retrieved here: GitHub CLI is unavailable and the private PR page was inaccessible through the web tool. Applied the four corrections supplied by Person 1 in the task request.
+
+The `cycleHistory` OpenAPI operation now declares a required `Cache-Control: no-store` header on 200, 401, 403, 422, 429 and 503. Its error responses retain the shared error descriptions and `Error` schema. The operation also documents `Retry-After` for rate limiting and temporary dependency failures without changing the shared error components. A focused contract test checks the required header on every documented response, compares each error body and description with the shared response, and checks `Retry-After` where applicable. API notes and ADR-009 now prohibit health data and sensitive query values in logs, traces, metrics and other telemetry. Future AI history retrieval is conditioned on separately approved purpose-specific consent, verified delegation and the applicable internal tool grant; no new consent scope or policy was approved.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed, 0 skipped. |
+| `python -m json.tool contracts/v1/openapi.json` and `contracts/v1/mocks.json` | Both parsed successfully. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; one file already formatted. |
+| `git diff --check` | Passed before this log update; final whitespace check follows. |
+
+No endpoint implementation, AI access, commit, push or merge was performed in this worktree. The exact shared contract still awaits Person 1's re-review.
+
+## Sprint 2D cycle-history API draft — 2026-12-22
+
+On `feature/platform-cycle-history-api` at parent `d51c840`, added a draft synchronous `GET /api/v1/cycles` route using the proposed contract. The route derives the account from the verified session, predicates every period query by that account, applies inclusive `start_date` bounds, and orders by `(start_date DESC, id DESC)` with a `limit + 1` keyset lookup. It returns ongoing records with null end dates. Query, cursor, and authentication failures use sanitized error envelopes and `Cache-Control: no-store`. It does not expose an AI route or database connection to the AI service.
+
+The cursor uses AES-GCM with a random nonce, authenticated account/filter/effective-page-size bindings, and a domain-separated subkey derived from `AUTH_SECRET_KEY`. This hides the record position and dates from the client. Rotation of the root auth key invalidates outstanding cursors; independent cursor-key rotation is not implemented in this draft and needs review before deployment. A Uvicorn access-log filter removes the history query string so filter dates and cursors are not written to that logger. Reverse proxies and other access logs also need query-string redaction before public use. Pages are not snapshots, and a changed observation may reappear after a cursor boundary.
+
+Used a uniquely named disposable PostgreSQL 16 container bound to loopback, with synthetic migration and restricted runtime roles and a database ending in `_test`. The existing development database and volumes were untouched. No migration or shared contract file changed. The proposed contract PR is still awaiting exact-contract review, so the route remains a draft.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m pytest -q tests/test_database.py -k cycle_history` with disposable restricted PostgreSQL | 2 passed, 29 deselected, 0 failed. |
+| `python -m pytest -q tests` with the same disposable PostgreSQL | 48 passed, 0 failed, 0 skipped, including 31 database and 17 host tests. |
+| `python -m pytest -q tests/test_auth_primitives.py -k history_access_log` | 1 passed, 14 deselected. |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed. |
+| `python -m ruff check app tests` and changed-file `ruff format --check` | Passed; 6 changed Python files formatted. |
+| `python -m pip check` | Passed; no broken requirements. |
+| `git diff --check` | Passed. |
+
+The database tests cover empty and multiple pages, inclusive boundaries, nullable current record, tampered and mismatched cursors, wrong-account isolation, revoked and expired sessions, sanitized failures, no-store headers and a correction between page requests. Contract review and operational query-log redaction remain predeployment requirements.
+
+## Sprint 2D API integration preparation — 2026-12-22
+
+Fetched `origin/develop` at `7e4621b`; the final PR #13 merge (`e4b53ca`) is an ancestor. The original `feature/platform-cycle-history-api` checkout remains uncommitted and untouched. After verifying all five tracked draft edits and three new backend files existed, created a detached, separate worktree from latest develop and copied only the seven backend draft files. Appended the draft build-log entry after develop's PR #13 log without replacing merged history. No backend or shared-contract file on develop was overwritten; this worktree is an uncommitted review artifact.
+
+Reconciled the route with the final `cycleHistory` contract. Every period query uses the verified session account; inclusive strict start-date filters, descending `(start_date, id)` keyset order, encrypted account/filter/limit-bound cursors, nullable end dates, sanitized validation/auth errors and `no-store` responses remain intact. Added a focused database/pool failure path in the history route: rollback, invalidate the session if rollback fails, return sanitized `503 service_unavailable` with `Retry-After: 1`; the existing request-scoped database dependency closes the session. Added a backend exception handler for database failures during authentication before the route executes, with the same sanitized 503 and no-store header. Synthetic regressions cover query failure, pool timeout, rollback failure and the authentication error envelope. No database details are returned.
+
+Logging review: the route does not log health data; the Uvicorn access-log filter strips `/api/v1/cycles` query strings and has a focused regression. No backend tracing exporter is configured in this tree. This filter does not control reverse-proxy access logs, gateway telemetry, APM, infrastructure traces or other URL collectors. Deployment must redact sensitive query values and health data at each of those layers before exposure; this cannot be verified locally.
+
+Cursor-key decision remains open. The draft derives a distinct AES-GCM subkey from `AUTH_SECRET_KEY` with domain separation, but rotating that root key invalidates every outstanding cursor. It does **not** implement independent cursor-key rotation or a key ring, so it does not fully establish the final contract's key-rotation behavior. Joint options are: (1) approve a dedicated cursor key ring with key IDs and a bounded old-key acceptance period, or (2) explicitly approve cursor invalidation on root-key rotation and amend the contract's rotation language. No option was chosen or implemented here.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| Focused host database-failure/access-log regressions | 6 passed, 14 deselected, 0 failed. |
+| `python -m pytest -q tests -p no:cacheprovider` with disposable restricted-role PostgreSQL | 53 passed, 0 failed, 0 skipped. |
+| `python -m unittest discover -s contracts -v` on merged contract | 3 passed, 0 failed. |
+| Backend `python -m ruff check app tests` and six-file format check | Passed. |
+| `python -m pip check` | Passed; no broken requirements. |
+| `git diff --check` | Passed. |
+
+The PostgreSQL 16 container used a unique name, loopback-only host port, synthetic credentials and a disposable `_test` database. Existing development databases and volumes were not touched. No AI access, commit, push or merge was performed. Deployment telemetry and cursor-key rotation remain review gates.
+
+## Sprint 2D cursor-key rotation — 2026-12-22
+
+The approved dedicated cursor key-ring policy is implemented in the isolated integration worktree. `CYCLE_HISTORY_CURSOR_KEYS_JSON` is a private JSON object mapping up to four ASCII key IDs (1–16 letters, digits, `_` or `-`) to independent 32-byte random AES keys encoded as canonical, unpadded base64url. `CYCLE_HISTORY_ACTIVE_KEY_ID` identifies the only issuance key. `CYCLE_HISTORY_CURSOR_TTL_SECONDS` defaults to 3600 and is bounded to 1–86400. Keys are independent of `AUTH_SECRET_KEY`; no key material belongs in source, logs or the build log. A missing or invalid key ring fails closed with a sanitized configuration error when history tries to issue a cursor. Malformed configuration fails Settings validation. The cursor contains an authenticated issuance time and key ID; AES-GCM authenticates the ID, account, normalized filters, page size and keyset position. Unknown, retired, expired and tampered tokens return the same sanitized cursor error. Pre-release version-1 draft cursors are rejected.
+
+Rotation order: (1) securely generate a new 32-byte key, (2) distribute it to every backend replica while retaining the old active ID, (3) switch the active ID on all replicas, (4) keep the previous key readable for at least one full configured cursor lifetime after the *last* old-key issuance, then (5) remove it. Synchronize backend clocks. Early retirement deliberately invalidates outstanding cursors. Configure identical key rings and TTLs on all replicas; do not place the JSON in committed files. `.env.example` lists names only, and Compose forwards private values to the backend.
+
+The route's Uvicorn access-log filter redacts cycle-history query strings, but deployment proxy logs, gateways, APM, traces and metrics are outside local enforcement. Before public deployment, verify at each telemetry layer that health data, dates and cursor query values are absent. This remains unverified here. AI access to records remains disabled.
+
+| Command / check | Actual outcome |
+| --- | --- |
+| `python -m pytest -q tests/test_cycle_history_cursor.py -p no:cacheprovider` | 3 passed, 0 failed, 0 skipped. |
+| `python -m pytest -q tests -p no:cacheprovider` with disposable restricted-role PostgreSQL | 56 passed, 0 failed, 0 skipped. |
+| `python -m unittest discover -s contracts -v` | 3 passed, 0 failed. |
+| Backend Ruff check and changed-file format check | Passed after formatting. |
+| `docker compose config --quiet` with synthetic values | Passed. |
+| `git diff --check` | Passed. |
+
+The restricted-role suite was rerun after the final configuration validation changes: **56 passed, 0 failed, 0 skipped**. It used only a uniquely named disposable PostgreSQL 16 container and synthetic credentials; the container was removed after verification. The original uncommitted draft checkout and all development databases remain untouched. No commit, push or merge was performed.
+
+## Sprint 2E shared observation contract draft — 2026-12-22
+
+Created isolated `feature/platform-observation-contract` worktree from fetched `origin/develop` at `fb8fe97`; the active cycle-history API checkout and its tracked and untracked draft files were not changed. Person 1 approved principles for drafting, **not** this exact contract or new consent and retention rules. No backend endpoint, migration, AI source or frontend file changed.
+
+Extended the existing public symptom and bleeding POST draft with owner-scoped list, detail, full correction and deletion operations. The proposed schemas add strict local dates, optional owned period links, server-managed revisions, strict expected revisions, bleeding-window start instants with explicit offsets, positive elapsed durations for counts, and separate null/missing versus explicit zero/false/unknown semantics. All observation responses, including documented errors, declare `Cache-Control: no-store`; applicable 429/503 responses retain `Retry-After`. Synthetic fixtures for public operations, existing internal write drafts, reports and export were reconciled with the revised shared observation schemas. This fixture change does not enable internal AI writes or real-data retrieval.
+
+The draft proposes deferring the existing optional symptom note. It removes that field from draft inputs and synthetic observation fixtures because note retention and privacy-safe durable receipts have no joint decision. `docs/DECISIONS.md` marks ADR-010 as **proposal only**. Open decisions include count meanings, incomplete windows, product compatibility, within-day occurrence order, period-link history, notes, consent policy and AI-processing authorization. The database document describes a future composite owner/period foreign key and period deletion that clears only `period_id`, preserving `account_id` and the observation; no migration was created.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. Includes new operation, security, header, strict-value and fixture checks. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both parsed successfully. |
+| `Draft202012Validator.check_schema` over OpenAPI components | All **48** component schemas validated. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Passed; file already formatted. |
+| `git diff --check` | Passed after the build-log update. |
+
+The OpenAPI and fixtures are draft specifications only. IANA offset/date consistency, cross-midnight/DST behavior, idempotent transaction semantics, database constraints, owner isolation and telemetry redaction require runtime tests after joint contract approval and implementation. No commit, push or merge was made.
+
+## Sprint 2E contract PR preparation after Sprint 4D merge — 2026-12-23
+
+Preserved the active cycle-history worktree and verified exactly seven intended staged contract and documentation files with no unstaged changes. Contract tests, JSON parsing, Ruff, formatting and staged whitespace checks passed before creating local commit `ea627db` (`Draft Sprint 2E observation contracts and design`). Fetched latest `origin/develop` at `f5b6f92`, which includes PR #18 (`a3a8c1c`) and its correction commit `6b19828`, then integrated it locally in merge commit `14d5d49` without conflicts. The incoming merge changed only AI-owned analytics files and `docs/BUILD_LOG_AI.md`; the PR diff against latest develop remains the seven intended contract and platform-documentation files.
+
+Inspected the final three Sprint 4D corrections and aligned the draft text and schema descriptions: empty bleeding reports are invalid; symptom score comparisons are withheld when either compared day has multiple same-kind scored entries; and `product_type: "other"` remains a reportable canonical category but is excluded from compatible-product count comparisons while its meaning is unresolved. The synthetic absolute-minute window coordinate remains separate from the proposed public offset-bearing timestamp. Focused merged analytics tests exercised the final behavior; no AI source was edited.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m pytest -q tests/test_symptom_analytics.py -p no:cacheprovider` in `ai-service` | **35 passed, 0 failed, 0 skipped**. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `python -m json.tool` on OpenAPI and mocks | Both JSON files parsed successfully. |
+| `python -m ruff check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check contracts/test_contract.py` | Initial check identified one formatting change in the new assertion; formatted it and reran the check successfully. |
+| AI Ruff check and format from `ai-service/` on the two inspected analytics files | Passed; both files already formatted. An initial cross-root Ruff invocation applied the wrong import-order configuration and reported two import-order errors; running from the AI service root with its own configuration passed without editing AI files. |
+| `git diff --check` and staged whitespace check | Passed after integration changes. |
+
+ADR-010 and the product, retention, historical-link and purpose-specific AI consent decisions remain **unapproved**. This contract-only branch adds no backend endpoint, migration, real-data AI retrieval or direct AI database access. No push or PR merge was performed.
+
+## Sprint 3A frontend dashboard foundation — 2026-12-23
+
+Fetched `origin/develop` at `4c4e764` and created isolated `feature/platform-dashboard`; the active cycle-history API checkout and observation worktrees were not changed. The existing frontend was a single landing page with no auth, dashboard, API client or tests. Inspected the merged register/login/session, period write and cycle-history routes and their OpenAPI operations before building the UI.
+
+Added a responsive Sakhi identity, landing and account pages, a session-gated dashboard, period start/completion/correction/deletion forms, and cursor-paginated history with nullable end dates, filters, loading and empty states. The browser calls same-origin `/api/v1` through a Next external rewrite. Compose gives the frontend the internal `http://backend:8000` target; local `npm` development defaults to loopback port 8000. Fetch includes same-origin credentials and `no-store`; the session cookie is never read by JavaScript. The session-derived CSRF value stays in component memory, is refetched from the current-session endpoint after reload, and is attached to authenticated writes. Each pending mutation keeps its idempotency key in memory for a retry with identical input. No token or health record is saved in localStorage. Protected dashboard content is rendered only after a successful session check; a 401 redirects to login, while service failures show a retry state. Registration creates an account but does not sign the user in or grant consent.
+
+The Compose frontend environment is a shared infrastructure integration change requiring Person 1's review. The backend's `AUTH_ALLOWED_ORIGINS` must contain the browser-visible frontend origin; production must use its existing HTTPS origin and Secure cookie configuration. The rewrite must be deployed on a trusted same-origin host. Reverse-proxy and Next access telemetry still require verification that cycle-history dates and cursors are not logged. No backend, AI service, shared contract, symptom endpoint, prediction or chat change was made.
+
+| Check | Actual result |
+| --- | --- |
+| `npm ci --offline=false --no-audit --no-fund` | Installed 361 locked packages. Initial cache-only attempt failed because a package tarball was absent; network-enabled retry passed. |
+| `npm test` | **9 passed, 0 failed, 0 skipped**. Covers same-origin cookies, CSRF, idempotency and conditional headers, nullable corrections, history queries, rewrite configuration and sanitized errors. Tests run directly with Node's test API because the default runner's child process spawn returned EPERM in the restricted shell. |
+| `npm run typecheck` | Passed. |
+| `npm run lint` | Passed after moving timezone initialization out of an effect. |
+| `npm run build` | Passed with Next.js 16.5.1 after correcting CSS syntax and moving login query parsing into a server page. The first restricted build could not spawn its TypeScript worker (EPERM); the final build ran with process permission and generated `/`, `/dashboard`, `/login`, and `/register`. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `docker compose config --quiet` with synthetic environment values | Passed. |
+| Isolated production Next rewrite smoke with a temporary synthetic Node HTTP backend | Login proxy **200**, session proxy **200**; `Origin` forwarded, `HttpOnly` cookie set and sent on the next request, and both responses retained `Cache-Control: no-store`. The first PowerShell `Invoke-WebRequest` probe failed with a local `NullReferenceException`; a bounded Node fetch probe passed. Both temporary servers and probe files were removed. |
+| `git diff --check` | Passed before this log entry; final whitespace check follows. |
+
+The API-client tests and proxy smoke use synthetic responses. A real-browser cookie and Origin flow and deployment proxy telemetry have not been verified in this sprint. No commit, push or merge was made.
+
+## Sprint 3A final acceptance review — 2026-12-23
+
+Used `feature/platform-dashboard` at base `4c4e764` without changing the cycle-history or observation worktrees. Docker Desktop's Linux engine was unavailable: `docker info` could not connect or complete, and the installed Docker service could not be started from this session. Instead, initialized a **new PostgreSQL 17 cluster** under a uniquely named temporary directory on loopback port 15433, with synthetic admin, migration and restricted runtime roles and a database ending in `_test`. This was separate from the existing PostgreSQL service on port 5432. Applied Alembic through `20261212_04`, started the unmodified backend with the restricted runtime URL on port 18230, and built/started the production Next frontend on port 13230 with a same-origin rewrite to that backend. Both health/landing HTTP requests returned 200. Stopped both services and the temporary cluster, then verified the temporary directory was within the intended temp root before removing it. No existing development database, volume or other worktree was altered.
+
+Added `playwright-core` and `axe-core` as development-only dependencies and a real-Chrome acceptance regression. It uses unique synthetic accounts and bounded waits. The browser verified registration, login, HttpOnly SameSite=Lax cookie forwarding, unprotected dashboard redirect, current-session protection, missing/wrong CSRF and invalid Origin denial, period creation/completion/correction/deletion, cross-account 404, stale revision 409, an identical idempotent 201 replay with the same record ID, nullable ongoing end dates, nine-record cursor pagination, loading/empty/validation states, logout and cookie clearing, and expiry after updating only the disposable database. Browser storage and CacheStorage remained empty after records were loaded. Every observed `/api/v1` response had `Cache-Control: no-store`; the browser console and local backend/Next stdout showed no synthetic observation values. The disposable PostgreSQL log contained no synthetic emails, observation dates or cursors.
+
+The first automated WCAG A/AA scan found **four** mobile text contrast failures in the add-panel description, page count, history note and footer. Darkened only those foreground colors and reran scans of the landing page, registration, login and mobile dashboard with **zero reported violations**. The screenshot review at 390 px showed no horizontal overflow. Source review found that an already open dashboard kept record data visible until reload after the advertised session expiry. Added an expiry timer that clears session and record state and redirects to login; the real-browser regression now verifies this behavior. A server-side revocation before the advertised expiry is still enforced on the next API call or reload; the open tab is not continuously polled.
+
+| Check | Actual result |
+| --- | --- |
+| `npm run test:e2e` with installed Chrome and disposable backend/database | **15 browser steps passed, 0 failed**, including WCAG scans, mobile layout, storage/cache/privacy assertions and expiry. |
+| `npm test` | **9 passed, 0 failed, 0 skipped**. |
+| `npm run typecheck` and `npm run lint` | Both passed after fixes. |
+| `npm run build` with the disposable backend rewrite target | Passed; production Next build compiled and generated all four app routes. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `docker compose config --quiet` with synthetic values | Passed. Full Compose startup was **not run** because the Docker engine was unavailable. |
+| Alembic `upgrade head` and revision query | Passed; revision `20261212_04` in the disposable database. |
+| `git diff --check` and trailing-whitespace check of new frontend files | Both passed after this log update. |
+
+Remaining limits: no full Docker Compose runtime test, HTTPS production-cookie browser test, external proxy/APM telemetry review, or comprehensive assistive-technology audit was run. Production requires the browser-visible origin in backend `AUTH_ALLOWED_ORIGINS` and verification that proxies do not log sensitive cycle-history query values. The Compose frontend environment change still needs shared infrastructure review. No backend, AI-service or shared-contract source changed; no commit, push or merge was made.
+
+## Sprint 3B calendar and descriptive history — 2026-12-23
+
+Fetched `origin/develop` (`4c4e764`) and confirmed the clean, committed Sprint 3A head `4595cee`. Created isolated `feature/platform-calendar-analytics` from that exact dependent head. The active cycle-history API checkout, Sprint 3A branch and other worktrees were left unchanged. No backend, AI-service, shared contract or migration files were edited.
+
+Added a responsive monthly calendar with month and year controls, recorded completed-period spans, and an ongoing-start marker. Local `YYYY-MM-DD` arithmetic uses UTC calendar components solely to avoid machine-timezone shifts; it does not convert health dates into timestamps. Ongoing records mark only their observed start because an unrecorded end does not establish every intervening day. The dashboard also shows completed-period durations (inclusive start/end dates) and intervals between consecutive **loaded recorded starts**, with explicit denominators, ranges and simple charts. These are descriptive measurements: missing records are unknown and no predictions or clinical classifications are shown.
+
+The new panel calls only authenticated `GET /api/v1/cycles`, with the existing inclusive `from_date` and `through_date` filters. It reads at most three pages of 100, deduplicates repeated IDs, and flags both repeated records and a remaining cursor. It states that pages are not a frozen snapshot, so even a final page cannot prove no omission. The original eight-record history list and period-write flow remain available. The analytics panel unmounts and clears in-memory records when the parent session expires or is rejected; it stores no health data in browser storage. The calendar-specific browser test uses synthetic mocked API responses; the existing browser suite uses a restricted-role backend and isolated PostgreSQL.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **18 passed, 0 failed, 0 skipped**: nine existing API tests and nine calendar/statistics/pagination regressions. |
+| `npm run test:calendar-e2e` | **7 browser steps passed, 0 failed**: bounded pagination, calendar navigation, filtered requests, mobile axe scan, browser storage, partial-history warning and session expiry. |
+| `npm run test:e2e` | **14 browser steps passed, 0 failed** against a production Next build and unchanged backend using a fresh PostgreSQL 17 cluster, restricted runtime role and synthetic accounts. The optional direct database-expiry step was not selected; advertised session expiry and logout were verified. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | Passed. The final production build generated the four application routes. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` on disposable `sakhi_calendar_test` | Passed through revision `20261212_04`. |
+| `git diff --check` | Passed after this log update. |
+
+The first calendar browser scan exposed invalid ARIA grid roles; replacing them with a labeled date group produced zero automated WCAG A/AA violations at 390 px and no horizontal overflow. A test locator also needed exact matching after accessible labels were improved. The browser test first ran with a synthetic mocked history service, then the Sprint 3A authenticated suite ran against the isolated real backend and database. Docker Desktop's Linux engine remained unavailable, so no full Compose runtime startup was claimed. Existing production HTTPS cookie behavior, external proxy/APM telemetry and comprehensive assistive-technology behavior were not tested. The two disposable cluster directories and both local application servers were stopped and removed after testing; development databases and volumes were untouched. No commit, push or merge was made.
+
+## Sprint 3B final acceptance review — 2026-12-23
+
+Fetched the latest `origin/develop` at `1582062`; the committed Sprint 3A head remains `4595cee` and is **not** an ancestor of develop. Sprint 3B therefore remains dependent on Sprint 3A and must not be submitted independently to develop. The Sprint 3A session-expiry timer was present and preserved. Source inspection confirmed that its Docker build context excluded the imported `frontend/lib/` directory, so a frontend image build would omit the API client. Added only `!lib/` and `!lib/**` to the frontend Docker whitelist and a focused test; the same correction needs review/backport in Sprint 3A before that PR merges.
+
+Reviewed leap and cross-month dates, inclusive completed durations, chronological start ordering, explicit interval/duration denominators, nullable ongoing records and local-date handling across IANA zones. Ongoing records still mark only their start; unmarked days remain unknown. Bounded history continues to flag remaining pages, duplicate IDs and the lack of a frozen snapshot. A confirmed request-lifecycle gap allowed a paginated calendar fetch to continue after logout and potentially send the old cursor with a changed account session. Added `AbortSignal` forwarding through the frontend API client, cancellation checks before and after each loaded page, and component cleanup. The parent dashboard now cancels in-flight history requests, rejects late responses using a session epoch and clears date/editor/idempotency state on logout, expiry or unauthorized responses. No backend, AI-service, shared contract, prediction or clinical logic changed.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **21 passed, 0 failed, 0 skipped**: 11 API/client tests and 10 calendar/statistics/pagination tests. |
+| `npm run test:calendar-e2e` with installed Chrome | **9 browser steps passed, 0 failed**. Includes leap/cross-month display, month/year navigation, filters, 300-record cap, duplicate-page warning, expiry, and delayed old-account page cancellation after logout/account change. Mobile axe A/AA scan reported zero violations and no horizontal overflow. |
+| `npm run test:e2e` against production Next, unchanged backend and disposable restricted-role PostgreSQL | **15 browser steps passed, 0 failed**, including registration, login, period mutations, account isolation, CSRF/Origin, idempotency, cookie clearing and a forced database-session expiry in the `_test` database. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | All passed on the final frontend source. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` in disposable PostgreSQL 17 | Passed through `20261212_04`. |
+| `docker compose config --quiet` with synthetic values | Passed. `docker info` could not connect to the Docker Desktop Linux engine, so full Compose startup/image build was unavailable. |
+| `git diff --check` and new-file trailing-whitespace check | Passed after this log update. |
+
+The PostgreSQL cluster was bound to loopback port 15433 and used a new `sakhi_dashboard_test` database; the existing development service and volumes were untouched. The temporary backend, frontend and cluster were stopped, and the verified temporary cluster directory was removed. The PostgreSQL log contained no synthetic account email or period date values. Browser storage and CacheStorage remained empty; all observed API responses were `no-store`. Production HTTPS cookies, external proxy/APM telemetry, comprehensive assistive-technology testing and Docker image startup remain unverified. No commit, push or merge was made.
+## PR #24 review corrections — 2026-12-23
+
+Returned to the clean `feature/platform-dashboard` worktree at reviewed head `4595cee`; the Sprint 3B calendar worktree and original cycle-history checkout were not changed. Person 1's high finding was confirmed: the frontend Docker whitelist omitted `lib/`, even though `/login` and `/dashboard` import `lib/api.ts`. Added only `!lib/` and `!lib/**`; `frontend/lib/` currently contains just `api.ts`, while the leading `*` still excludes secrets and unrelated files. A focused test checks the whitelist. The final local production build succeeded and direct requests to `/login` and `/dashboard` each returned HTTP 200. A Docker image build and container route check remain necessary because the Docker Desktop Linux engine was unavailable.
+
+The exact mocked 2.5-second `expires_at` scenario redirected and cleared records **even before** this correction, so the reviewer's visible-page failure could not be reproduced in that local run. An expanded controlled browser test did reproduce a related security defect: a pending second history page after expiry had **two history starts, zero cancellation signals and zero aborts**. Implemented explicit cancellation of initial/session and history requests, a generation guard against late responses, denial before history loading for an already-expired session, wall-clock expiry checks on timer, focus, page show and visibility return, and clearing of record, editor, date-filter, notice and idempotency state before redirect. Late mutation responses cannot trigger a history reload or restore sensitive UI state. The reviewer-style reload with a 2.5-second response now clears records and reaches `/login` within six seconds. This is an independently verified lifecycle correction; the precise cause of Person 1's original visual failure remains unconfirmed.
+
+Person 1's low backend privacy note was confirmed by inspection: `HistoryAccessLogRedaction` removes cycle-history query strings, but Uvicorn mutation access paths can contain period UUIDs. This predates Sprint 3A and needs a separate backend privacy change; no backend file was edited here.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **11 passed, 0 failed, 0 skipped**; includes Docker context and AbortSignal forwarding tests. |
+| `npm run test:expiry-e2e` with installed Chrome | **5 focused browser cases passed, 0 failed**: 2.5-second expiry, reviewer reload, already-expired denial, pending-history cancellation and late-mutation response. |
+| `npm run test:e2e` with production Next, restricted-role backend and fresh disposable PostgreSQL 17 | **15 browser steps passed, 0 failed**, including real registration/login, period writes, logout, CSRF/Origin, accessibility and forced database-session expiry. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | Passed on final source. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` on disposable `sakhi_dashboard_test` | Passed through `20261212_04`. |
+| `docker compose config --quiet` with synthetic values | Passed. `docker info` could not find the Docker Desktop Linux engine, so full Compose startup and image route checks were unavailable. |
+| `git diff --check` and new-test whitespace check | Passed after this log update. |
+
+The isolated PostgreSQL cluster used loopback port 15433, synthetic roles and a new `_test` database. Its log contained no synthetic account email or period date; the browser suite confirmed no sensitive values in storage or console and `no-store` on observed API responses. Both local servers and the cluster were stopped and its verified temporary directory removed. Existing development data and volumes were untouched. Person 1 should rerun the Docker image `/login` and `/dashboard` checks plus the original near-future browser repro before re-review. No commit, push or merge was made.
+
+## Sprint 3B integration after Sprint 3A merge — 2026-12-23
+
+Fetched `origin/develop` at `ba1288b` and verified it contains PR #24's merge and reviewed dashboard fix `42b1a8e`. Before integration, explicitly staged the twelve existing Sprint 3B files, checked their whitespace, and made local checkpoint `1656695`. The merge conflicted in this log, `dashboard.tsx`, `package.json`, and `api.test.mjs`. Resolved the dashboard from the reviewed Sprint 3A version, then added only Sprint 3B's calendar panel, navigation and refresh trigger. Kept the merged wall-clock expiry checks, request cancellation, generation guards, state clearing and pending-mutation protections. Preserved both browser test scripts; the Docker `lib/` whitelist and broader API cancellation test now come from develop once, without a duplicate feature diff. All four conflict files were resolved without removing historical log entries.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **21 passed, 0 failed, 0 skipped**: 11 API/client and 10 calendar/statistics/pagination tests. |
+| `npm run test:calendar-e2e` against production Next | **9 browser steps passed, 0 failed**. Includes navigation, bounded pages, partial-history and duplicate warnings, expiry, account-switch cancellation, mobile accessibility and empty browser storage. |
+| `npm run test:expiry-e2e` | Initial integrated run failed one assertion because Sprint 3B performs a second legitimate initial history request for the calendar. Updated the assertion to await both initial views and compare the request count after expiry. Final rerun: **5 passed, 0 failed**; late mutation response did not reload history. |
+| `npm run test:e2e` against production Next, restricted-role backend and isolated native PostgreSQL | **14 browser steps passed, 0 failed**. The optional direct database-session expiry step was not selected because `E2E_DB_ADMIN_PASSWORD` was not configured for that run; the five focused expiry regressions above passed. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | All passed. The production build compiled and generated `/`, `/login`, `/dashboard` and `/register`. The first build attempt was blocked by the sandbox's child-process policy; the allowed rerun passed. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `docker compose config --quiet` with synthetic values | Passed. Docker Desktop Linux engine was available for runtime verification. |
+| Isolated Compose migration and full-stack startup | Fresh `sakhicalendarpr3b` volume migrated to `20261212_04`; PostgreSQL, backend, AI service and frontend all became healthy. Backend and AI `/health`, frontend `/`, `/login` and `/dashboard` each returned **HTTP 200**. Through the frontend proxy, synthetic registration **201**, login **200**, period creation **201** and history **200** (`no-store`, one item) passed. Only this project's containers, network, volume and temporary synthetic env file were removed afterward. |
+| `git diff --cached --check`, `git diff --check`, and unresolved-conflict check | Passed; no whitespace errors or unresolved paths after staging the merge resolutions and log. |
+
+The final feature diff against `origin/develop` is limited to the Sprint 3B calendar/statistics component, its date and pagination helpers, dashboard integration, styles, browser and unit regressions, and this log. It does not reintroduce Sprint 3A's Docker context or session fixes as feature changes. No backend, AI-service or shared-contract source was edited for Sprint 3B. The independent native preview database was separate from the Compose project. Hosted CI, production HTTPS cookies, external proxy/APM telemetry and comprehensive assistive-technology testing remain for PR review.
+
+Before push, `origin/develop` advanced to `8dbbbf0` with PR #26's AI medical-knowledge governance changes. Merged it cleanly as `d23903d`; the feature-only diff still contains the same ten platform files and no AI-owned source. Rebuilt the isolated Compose stack from this final tree, reapplied Alembic in a fresh project volume, and confirmed revision `20261212_04`. PostgreSQL, backend, AI service and frontend were healthy; backend and AI health plus frontend `/`, `/login` and `/dashboard` returned HTTP 200.
+
+An initial Compose browser run through `127.0.0.1` could not hydrate the dashboard because Next development HMR blocked that origin. The second run through `localhost` reached 10 browser steps, then the near-future expiry case timed out: Next development mode fetched the session more than once, while the test shortened only the first response. Changed only the browser regression to assign the same fixed 2.5-second expiry to every intercepted session response. With `localhost` included in the isolated backend Origin configuration, `npm run test:e2e` passed **14 browser steps, 0 failed** against the final Compose stack. This includes registration, login, period mutations, pagination, expiry, logout, account isolation, accessibility and API no-store assertions. The production-build browser run and the focused five-case expiry suite had already passed. No production source change was needed for the development-server test setup. Removed only the isolated Compose project's containers, network, volume and synthetic env file after verification.

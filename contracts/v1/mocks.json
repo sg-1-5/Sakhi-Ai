@@ -211,6 +211,14 @@
   },
   "cycleHistory": {
     "status": 200,
+    "query": {
+      "from_date": "2030-01-01",
+      "through_date": "2030-12-31",
+      "limit": 20
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
     "response": {
       "items": [
         {
@@ -232,8 +240,7 @@
       "date": "2030-03-09",
       "timezone": "Asia/Kolkata",
       "kind": "cramps",
-      "severity": 4,
-      "note": "Synthetic sample"
+      "severity": 4
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -242,14 +249,18 @@
         "timezone": "Asia/Kolkata",
         "kind": "cramps",
         "severity": 4,
-        "note": "Synthetic sample"
+        "period_id": null
       },
-      "source": "manual"
+      "source": "manual",
+      "revision": 1
     },
     "header": {
       "Idempotency-Key": "synthetic-operation-001"
     },
-    "auth": "synthetic auth context"
+    "auth": "synthetic auth context",
+    "response_headers": {
+      "Cache-Control": "no-store"
+    }
   },
   "logBleeding": {
     "status": 201,
@@ -261,7 +272,8 @@
       "leakage_count": 2,
       "product_type": "pad",
       "product_change_count": 3,
-      "observation_minutes": 720
+      "observation_minutes": 720,
+      "window_start": "2030-03-09T09:00:00+05:30"
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -273,14 +285,20 @@
         "leakage_count": 2,
         "product_type": "pad",
         "product_change_count": 3,
-        "observation_minutes": 720
+        "observation_minutes": 720,
+        "window_start": "2030-03-09T09:00:00+05:30",
+        "period_id": null
       },
-      "source": "manual"
+      "source": "manual",
+      "revision": 1
     },
     "header": {
       "Idempotency-Key": "synthetic-operation-001"
     },
-    "auth": "synthetic auth context"
+    "auth": "synthetic auth context",
+    "response_headers": {
+      "Cache-Control": "no-store"
+    }
   },
   "cyclePrediction": {
     "status": 200,
@@ -508,9 +526,10 @@
             "timezone": "Asia/Kolkata",
             "kind": "cramps",
             "severity": 4,
-            "note": "Synthetic sample"
+            "period_id": null
           },
-          "source": "manual"
+          "source": "manual",
+          "revision": 1
         }
       ],
       "bleeding": [
@@ -524,9 +543,12 @@
             "leakage_count": 2,
             "product_type": "pad",
             "product_change_count": 3,
-            "observation_minutes": 720
+            "observation_minutes": 720,
+            "period_id": null,
+            "window_start": "2030-03-09T09:00:00+05:30"
           },
-          "source": "manual"
+          "source": "manual",
+          "revision": 1
         }
       ]
     },
@@ -571,9 +593,10 @@
             "timezone": "Asia/Kolkata",
             "kind": "cramps",
             "severity": 4,
-            "note": "Synthetic sample"
+            "period_id": null
           },
-          "source": "manual"
+          "source": "manual",
+          "revision": 1
         }
       ],
       "bleeding": [
@@ -587,9 +610,12 @@
             "leakage_count": 2,
             "product_type": "pad",
             "product_change_count": 3,
-            "observation_minutes": 720
+            "observation_minutes": 720,
+            "period_id": null,
+            "window_start": "2030-03-09T09:00:00+05:30"
           },
-          "source": "manual"
+          "source": "manual",
+          "revision": 1
         }
       ],
       "memories": [
@@ -821,8 +847,7 @@
       "date": "2030-03-09",
       "timezone": "Asia/Kolkata",
       "kind": "cramps",
-      "severity": 4,
-      "note": "Synthetic sample"
+      "severity": 4
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -831,15 +856,19 @@
         "timezone": "Asia/Kolkata",
         "kind": "cramps",
         "severity": 4,
-        "note": "Synthetic sample"
+        "period_id": null
       },
-      "source": "confirmed_chat"
+      "source": "confirmed_chat",
+      "revision": 1
     },
     "header": {
       "Idempotency-Key": "synthetic-operation-001",
       "X-Action-Grant": "synthetic-action-grant"
     },
-    "auth": "synthetic auth context"
+    "auth": "synthetic auth context",
+    "response_headers": {
+      "Cache-Control": "no-store"
+    }
   },
   "aiLogBleeding": {
     "status": 201,
@@ -851,7 +880,8 @@
       "leakage_count": 2,
       "product_type": "pad",
       "product_change_count": 3,
-      "observation_minutes": 720
+      "observation_minutes": 720,
+      "window_start": "2030-03-09T09:00:00+05:30"
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -863,15 +893,21 @@
         "leakage_count": 2,
         "product_type": "pad",
         "product_change_count": 3,
-        "observation_minutes": 720
+        "observation_minutes": 720,
+        "period_id": null,
+        "window_start": "2030-03-09T09:00:00+05:30"
       },
-      "source": "confirmed_chat"
+      "source": "confirmed_chat",
+      "revision": 1
     },
     "header": {
       "Idempotency-Key": "synthetic-operation-001",
       "X-Action-Grant": "synthetic-action-grant"
     },
-    "auth": "synthetic auth context"
+    "auth": "synthetic auth context",
+    "response_headers": {
+      "Cache-Control": "no-store"
+    }
   },
   "aiReadPrediction": {
     "status": 200,
@@ -946,5 +982,219 @@
       },
       "request_id": "00000000-0000-4000-8000-000000000001"
     }
+  },
+  "listSymptomObservations": {
+    "status": 200,
+    "query": {
+      "limit": 20,
+      "from_date": "2020-01-01",
+      "through_date": "2030-12-31"
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "observation": {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "kind": "cramps",
+            "severity": 4,
+            "period_id": null
+          },
+          "source": "manual",
+          "revision": 1
+        }
+      ],
+      "next_cursor": null
+    },
+    "auth": "synthetic auth context"
+  },
+  "getSymptomObservation": {
+    "status": 200,
+    "path": {
+      "symptom_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "observation": {
+        "date": "2030-03-09",
+        "timezone": "Asia/Kolkata",
+        "kind": "cramps",
+        "severity": 4,
+        "period_id": null
+      },
+      "source": "manual",
+      "revision": 1
+    },
+    "auth": "synthetic auth context"
+  },
+  "correctSymptomObservation": {
+    "status": 200,
+    "path": {
+      "symptom_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-002"
+    },
+    "request": {
+      "date": "2030-03-09",
+      "timezone": "Asia/Kolkata",
+      "kind": "cramps",
+      "severity": 4,
+      "expected_revision": 1
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "observation": {
+        "date": "2030-03-09",
+        "timezone": "Asia/Kolkata",
+        "kind": "cramps",
+        "severity": 4,
+        "period_id": null
+      },
+      "source": "manual",
+      "revision": 2
+    },
+    "auth": "synthetic auth context"
+  },
+  "deleteSymptomObservation": {
+    "status": 204,
+    "path": {
+      "symptom_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-003",
+      "If-Match": "\"2\""
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "auth": "synthetic auth context"
+  },
+  "listBleedingObservations": {
+    "status": 200,
+    "query": {
+      "limit": 20,
+      "from_date": "2020-01-01",
+      "through_date": "2030-12-31"
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "observation": {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "flow": "heavy",
+            "overflow": false,
+            "leakage_count": 2,
+            "product_type": "pad",
+            "product_change_count": 3,
+            "observation_minutes": 720,
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "period_id": null
+          },
+          "source": "manual",
+          "revision": 1
+        }
+      ],
+      "next_cursor": null
+    },
+    "auth": "synthetic auth context"
+  },
+  "getBleedingObservation": {
+    "status": 200,
+    "path": {
+      "bleeding_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "observation": {
+        "date": "2030-03-09",
+        "timezone": "Asia/Kolkata",
+        "flow": "heavy",
+        "overflow": false,
+        "leakage_count": 2,
+        "product_type": "pad",
+        "product_change_count": 3,
+        "observation_minutes": 720,
+        "window_start": "2030-03-09T09:00:00+05:30",
+        "period_id": null
+      },
+      "source": "manual",
+      "revision": 1
+    },
+    "auth": "synthetic auth context"
+  },
+  "correctBleedingObservation": {
+    "status": 200,
+    "path": {
+      "bleeding_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-002"
+    },
+    "request": {
+      "date": "2030-03-09",
+      "timezone": "Asia/Kolkata",
+      "flow": "heavy",
+      "overflow": false,
+      "leakage_count": 2,
+      "product_type": "pad",
+      "product_change_count": 3,
+      "observation_minutes": 720,
+      "window_start": "2030-03-09T09:00:00+05:30",
+      "expected_revision": 1
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "observation": {
+        "date": "2030-03-09",
+        "timezone": "Asia/Kolkata",
+        "flow": "heavy",
+        "overflow": false,
+        "leakage_count": 2,
+        "product_type": "pad",
+        "product_change_count": 3,
+        "observation_minutes": 720,
+        "window_start": "2030-03-09T09:00:00+05:30",
+        "period_id": null
+      },
+      "source": "manual",
+      "revision": 2
+    },
+    "auth": "synthetic auth context"
+  },
+  "deleteBleedingObservation": {
+    "status": 204,
+    "path": {
+      "bleeding_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-003",
+      "If-Match": "\"2\""
+    },
+    "response_headers": {
+      "Cache-Control": "no-store"
+    },
+    "auth": "synthetic auth context"
   }
 }

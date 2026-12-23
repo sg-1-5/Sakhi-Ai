@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 CONTRACT_DIR = Path(__file__).parent / "v1"
 SPEC = json.loads((CONTRACT_DIR / "openapi.json").read_text(encoding="utf-8"))
@@ -30,10 +30,14 @@ class ContractFixturesTest(unittest.TestCase):
                 mock = MOCKS[name]
                 self.assertEqual(bool(operation["security"]), "auth" in mock)
                 if "requestBody" in operation:
-                    schema = operation["requestBody"]["content"]["application/json"]["schema"]
+                    schema = operation["requestBody"]["content"]["application/json"][
+                        "schema"
+                    ]
                     self.validate_schema(schema, mock["request"])
                 for param in operation.get("parameters", []):
-                    if param.get("required"):
+                    if param.get("required") or param["name"] in mock.get(
+                        param["in"], {}
+                    ):
                         value = mock[param["in"]][param["name"]]
                         self.validate_schema(param["schema"], value)
                 for example in [mock, *mock.get("alternates", [])]:
@@ -50,11 +54,213 @@ class ContractFixturesTest(unittest.TestCase):
 
     def test_error_fixtures_match_the_common_error_schema(self):
         errors = SPEC["components"]["responses"]
-        self.assertEqual(set(errors), {f"Error{status}" for status in MOCKS["_errors"]})
+        self.assertEqual(
+            {name for name in errors if name.startswith("Error")},
+            {f"Error{status}" for status in MOCKS["_errors"]},
+        )
         for status, example in MOCKS["_errors"].items():
             with self.subTest(status=status):
-                schema = errors[f"Error{status}"]["content"]["application/json"]["schema"]
+                schema = errors[f"Error{status}"]["content"]["application/json"][
+                    "schema"
+                ]
                 self.validate_schema(schema, example)
+
+    def test_cycle_history_contract(self):
+        operation = SPEC["paths"]["/api/v1/cycles"]["get"]
+        self.assertEqual(operation["operationId"], "cycleHistory")
+        self.assertEqual(operation["security"], [{"sessionCookie": []}])
+        parameters = {param["name"]: param for param in operation["parameters"]}
+        self.assertEqual(
+            set(parameters), {"limit", "cursor", "from_date", "through_date"}
+        )
+        for name in ("from_date", "through_date"):
+            self.assertEqual(parameters[name]["in"], "query")
+            self.assertFalse(parameters[name].get("required", False))
+            self.assertEqual(parameters[name]["schema"]["format"], "date")
+            self.assertIn("Inclusive", parameters[name]["description"])
+            self.validate_schema(parameters[name]["schema"], "2030-02-28")
+            with self.assertRaises(ValidationError):
+                self.validate_schema(parameters[name]["schema"], "2030-02-30")
+            with self.assertRaises(ValidationError):
+                self.validate_schema(parameters[name]["schema"], "2030-01-01T00:00:00Z")
+        self.assertIn("reversed ranges", operation["description"])
+        self.assertIn("Cache-Control: no-store", operation["description"])
+        self.assertEqual(parameters["limit"]["schema"]["maximum"], 100)
+        self.assertEqual(parameters["cursor"]["schema"]["maxLength"], 512)
+        response = operation["responses"]["200"]
+        self.assertEqual(
+            response["headers"]["Cache-Control"]["schema"]["enum"], ["no-store"]
+        )
+        self.validate_schema(
+            response["headers"]["Cache-Control"]["schema"],
+            MOCKS["cycleHistory"]["response_headers"]["Cache-Control"],
+        )
+        schema = SPEC["components"]["schemas"]["CycleHistory"]
+        self.assertEqual(schema["required"], ["items", "next_cursor"])
+        self.assertIn({"type": "null"}, schema["properties"]["next_cursor"]["anyOf"])
+        period = SPEC["components"]["schemas"]["Period"]
+        self.assertIn({"type": "null"}, period["properties"]["end_date"]["anyOf"])
+        for status in ("200", "401", "403", "422", "429", "503"):
+            with self.subTest(status=status):
+                response = operation["responses"][status]
+                self.assertTrue(response["headers"]["Cache-Control"]["required"])
+                self.assertEqual(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    ["no-store"],
+                )
+                self.validate_schema(
+                    response["headers"]["Cache-Control"]["schema"], "no-store"
+                )
+                if status != "200":
+                    shared = SPEC["components"]["responses"][f"Error{status}"]
+                    self.assertEqual(response["description"], shared["description"])
+                    self.assertEqual(response["content"], shared["content"])
+                    for header_name, header in shared.get("headers", {}).items():
+                        self.assertEqual(response["headers"][header_name], header)
+                if status in ("429", "503"):
+                    self.assertIn("Retry-After", response["headers"])
+
+    def test_observation_contract(self):
+        for path, kind in (("symptoms", "Symptom"), ("bleeding", "Bleeding")):
+            with self.subTest(kind=kind):
+                collection = SPEC["paths"][f"/api/v1/{path}"]
+                identifier = "symptom_id" if kind == "Symptom" else "bleeding_id"
+                detail = SPEC["paths"][f"/api/v1/{path}/{{{identifier}}}"]
+                self.assertEqual(set(collection), {"post", "get"})
+                self.assertEqual(set(detail), {"get", "put", "delete"})
+                for method, operation in [*collection.items(), *detail.items()]:
+                    fixture = MOCKS[operation["operationId"]]
+                    self.assertEqual(
+                        fixture["response_headers"]["Cache-Control"], "no-store"
+                    )
+                    self.assertEqual(
+                        operation["security"],
+                        [{"sessionCookie": [], "csrf": []}]
+                        if method in {"post", "put", "delete"}
+                        else [{"sessionCookie": []}],
+                    )
+                    for status, response in operation["responses"].items():
+                        if "$ref" in response:
+                            response = SPEC["components"]["responses"][
+                                response["$ref"].rsplit("/", 1)[-1]
+                            ]
+                        with self.subTest(method=method, status=status):
+                            self.assertEqual(
+                                response["headers"]["Cache-Control"]["schema"]["enum"],
+                                ["no-store"],
+                            )
+                            self.assertTrue(
+                                response["headers"]["Cache-Control"]["required"]
+                            )
+                            if status in {"429", "503"}:
+                                self.assertIn("Retry-After", response["headers"])
+                query = {p["name"] for p in collection["get"]["parameters"]}
+                self.assertEqual(
+                    query, {"from_date", "through_date", "limit", "cursor"}
+                )
+                for method, operation in (
+                    ("post", collection["post"]),
+                    ("put", detail["put"]),
+                    ("delete", detail["delete"]),
+                ):
+                    self.assertIn(
+                        "Idempotency-Key", {p["name"] for p in operation["parameters"]}
+                    )
+                self.assertIn(
+                    "If-Match", {p["name"] for p in detail["delete"]["parameters"]}
+                )
+                self.assertIn(
+                    "revision", SPEC["components"]["schemas"][kind]["required"]
+                )
+                self.assertIn(
+                    "expected_revision",
+                    SPEC["components"]["schemas"][kind + "Correction"]["required"],
+                )
+
+        schemas = SPEC["components"]["schemas"]
+        for path in ("/internal/v1/symptoms", "/internal/v1/bleeding"):
+            operation = SPEC["paths"][path]["post"]
+            self.assertEqual(
+                MOCKS[operation["operationId"]]["response_headers"]["Cache-Control"],
+                "no-store",
+            )
+            for response in operation["responses"].values():
+                if "$ref" in response:
+                    response = SPEC["components"]["responses"][
+                        response["$ref"].rsplit("/", 1)[-1]
+                    ]
+                self.assertEqual(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    ["no-store"],
+                )
+        symptom = schemas["SymptomInput"]
+        self.assertNotIn("note", symptom["properties"])
+        self.assertNotIn("note", schemas["SymptomCorrection"]["properties"])
+        self.assertIn("multiple entries", schemas["SymptomHistory"]["description"])
+        valid_symptom = {
+            "date": "2020-03-09",
+            "timezone": "Asia/Kolkata",
+            "kind": "pain",
+            "severity": 0,
+        }
+        self.validate_schema(symptom, valid_symptom)
+        self.validate_schema(
+            symptom, {k: v for k, v in valid_symptom.items() if k != "severity"}
+        )
+        for invalid in (True, "0", 0.5, 11):
+            with self.subTest(severity=invalid), self.assertRaises(ValidationError):
+                self.validate_schema(symptom, {**valid_symptom, "severity": invalid})
+        for invalid in ("2020-03-09T00:00:00Z", 1583712000, "2020-02-30"):
+            with self.subTest(date=invalid), self.assertRaises(ValidationError):
+                self.validate_schema(symptom, {**valid_symptom, "date": invalid})
+
+        bleeding = schemas["BleedingInput"]
+        base = {"date": "2020-03-09", "timezone": "Asia/Kolkata"}
+        self.validate_schema(bleeding, {**base, "flow": "unknown"})
+        self.validate_schema(bleeding, {**base, "overflow": False})
+        self.assertIn(
+            "excluded from compatible-product",
+            bleeding["properties"]["product_type"]["description"],
+        )
+        window = {
+            "window_start": "2020-03-09T23:30:00+05:30",
+            "observation_minutes": 90,
+        }
+        self.validate_schema(bleeding, {**base, **window, "leakage_count": 0})
+        self.validate_schema(
+            bleeding,
+            {**base, **window, "product_type": "pad", "product_change_count": 0},
+        )
+        for invalid in (
+            base,
+            {**base, "leakage_count": 1},
+            {**base, "product_change_count": 1, **window},
+            {**base, "flow": "light", "window_start": window["window_start"]},
+            {
+                **base,
+                "flow": "light",
+                "observation_minutes": 0,
+                "window_start": window["window_start"],
+            },
+            {**base, "overflow": 0},
+            {**base, **window, "leakage_count": True},
+            {
+                **base,
+                "flow": "light",
+                "window_start": "2020-03-09T09:00:00",
+                "observation_minutes": 30,
+            },
+        ):
+            with self.subTest(bleeding=invalid), self.assertRaises(ValidationError):
+                self.validate_schema(bleeding, invalid)
+        correction = {**base, "flow": "light", "expected_revision": 1}
+        self.validate_schema(schemas["BleedingCorrection"], correction)
+        for invalid in (True, "1", 1.5):
+            with self.subTest(revision=invalid), self.assertRaises(ValidationError):
+                self.validate_schema(
+                    schemas["BleedingCorrection"],
+                    {**correction, "expected_revision": invalid},
+                )
 
 
 if __name__ == "__main__":

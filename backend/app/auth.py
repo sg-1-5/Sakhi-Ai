@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import math
 import secrets
 import threading
 import time
@@ -116,7 +117,7 @@ def enforce_auth_rate_limit(request: Request, operation: str, settings: Settings
         while events and events[0] <= now - window:
             events.popleft()
         if len(events) >= int(settings.auth_rate_limit_requests):
-            retry_after = max(1, int(events[0] + window - now) + 1)
+            retry_after = max(1, math.ceil(events[0] + window - now))
             raise HTTPException(
                 status_code=429,
                 detail="rate_limited",

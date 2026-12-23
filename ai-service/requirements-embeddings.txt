@@ -1,0 +1,2 @@
+# Optional local CPU embedding experiment; installed only after explicit approval.
+sentence-transformers==6.3.0
