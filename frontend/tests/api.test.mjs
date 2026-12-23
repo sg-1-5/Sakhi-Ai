@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import {
   ApiError, currentSession, deletePeriod, historyQuery,
@@ -93,9 +94,26 @@ test("Next rewrites the public API to a server-side backend origin", async () =>
   }
 });
 
+test("Docker build context includes the imported frontend API library", () => {
+  const patterns = readFileSync(new URL("../.dockerignore", import.meta.url), "utf8").split(/\r?\n/);
+  assert.ok(patterns.includes("!lib/"));
+  assert.ok(patterns.includes("!lib/**"));
+});
+
 test("history cursor and filters stay in a same-origin query", () => {
   const path = historyQuery(8, "opaque-cursor", "2020-01-01", "2020-12-31");
   assert.equal(path, "/api/v1/cycles?limit=8&cursor=opaque-cursor&from_date=2020-01-01&through_date=2020-12-31");
+});
+
+test("history requests forward cancellation signals", async () => {
+  const controller = new AbortController();
+  let captured;
+  globalThis.fetch = async (path, options) => {
+    captured = { path, options };
+    return Response.json({ items: [], next_cursor: null });
+  };
+  await requestApi("/api/v1/cycles?limit=8", { signal: controller.signal });
+  assert.equal(captured.options.signal, controller.signal);
 });
 
 test("API errors do not reflect server details", async () => {

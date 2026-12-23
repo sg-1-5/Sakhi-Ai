@@ -232,7 +232,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("heading", { name: "Cycle history" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Sign out" }).isVisible(), true);
-    assert.equal(await page.getByLabel("From start date").count(), 1);
+    assert.equal(await page.getByLabel("From start date").count(), 2);
     const dimensions = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
     assert.ok(dimensions.scrollWidth <= dimensions.width + 1, "mobile view has horizontal overflow");
     await scanAccessibility(page);

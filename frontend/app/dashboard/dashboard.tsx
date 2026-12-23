@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import CalendarAnalytics from "./calendar-analytics";
 import {
   ApiError, type CyclePage, type Period, type Session,
   correctPeriod, currentSession, cycleHistory, deletePeriod,
@@ -22,6 +23,7 @@ export default function Dashboard() {
   const [page, setPage] = useState<CyclePage | null>(null);
   const [loadingPage, setLoadingPage] = useState(false);
   const [pageNumber, setPageNumber] = useState(0);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const [from, setFrom] = useState("");
   const [through, setThrough] = useState("");
@@ -39,63 +41,107 @@ export default function Dashboard() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const pendingKeys = useRef(new Map<string, string>());
+  const authEpoch = useRef(0);
+  const initialRequest = useRef<AbortController | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  const clearSession = useCallback(() => {
+    authEpoch.current++;
+    initialRequest.current?.abort();
+    historyRequest.current?.abort();
+    setPage(null);
+    setSession(null);
+    setEditor(null);
+    setStartDate(""); setEditStart(""); setEditEnd("");
+    setFrom(""); setThrough(""); setApplied({ from: "", through: "" });
+    setCursors([undefined]); setPageNumber(0);
+    setNotice(""); setError("");
+    pendingKeys.current.clear();
+    router.replace("/login");
+  }, [router]);
 
   useEffect(() => {
     let active = true;
-    void currentSession().then(async found => {
-      if (!active) return;
+    const controller = new AbortController();
+    const epoch = authEpoch.current;
+    initialRequest.current = controller;
+    void currentSession(controller.signal).then(async found => {
+      if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
       setSession(found);
-      try { const first = await cycleHistory(PAGE_SIZE); if (active) setPage(first); }
-      catch (reason) { if (active) setError(message(reason)); }
+      try {
+        const first = await cycleHistory(PAGE_SIZE, undefined, undefined, undefined, controller.signal);
+        if (active && !controller.signal.aborted && epoch === authEpoch.current) setPage(first);
+      }
+      catch (reason) {
+        if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
+        if (reason instanceof ApiError && reason.status === 401) clearSession();
+        else setError(message(reason));
+      }
     }).catch(reason => {
-      if (!active) return;
-      if (reason instanceof ApiError && reason.status === 401) router.replace("/login");
+      if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
+      if (reason instanceof ApiError && reason.status === 401) clearSession();
       else setError(message(reason));
     })
-      .finally(() => { if (active) setChecking(false); });
-    return () => { active = false; };
-  }, [router]);
+      .finally(() => {
+        if (initialRequest.current === controller) initialRequest.current = null;
+        if (active && epoch === authEpoch.current) setChecking(false);
+      });
+    return () => { active = false; controller.abort(); };
+  }, [clearSession]);
 
   useEffect(() => {
     if (!session) return;
     const remaining = Date.parse(session.expires_at) - Date.now();
     const delay = Number.isFinite(remaining) ? Math.max(0, Math.min(remaining, 2_147_483_647)) : 0;
-    const timeout = window.setTimeout(() => {
-      setPage(null);
-      setSession(null);
-      router.replace("/login");
-    }, delay);
+    const timeout = window.setTimeout(clearSession, delay);
     return () => window.clearTimeout(timeout);
-  }, [session, router]);
+  }, [session, clearSession]);
 
   async function loadPage(cursor?: string, bounds = applied): Promise<boolean> {
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    const epoch = authEpoch.current;
+    historyRequest.current = controller;
     setLoadingPage(true); setError("");
-    try { setPage(await cycleHistory(PAGE_SIZE, cursor, bounds.from, bounds.through)); return true; }
+    try {
+      const loaded = await cycleHistory(PAGE_SIZE, cursor, bounds.from, bounds.through, controller.signal);
+      if (controller.signal.aborted || epoch !== authEpoch.current) return false;
+      setPage(loaded);
+      return true;
+    }
     catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) { setPage(null); setSession(null); router.replace("/login"); return false; }
+      if (controller.signal.aborted || epoch !== authEpoch.current) return false;
+      if (reason instanceof ApiError && reason.status === 401) { clearSession(); return false; }
       setError(message(reason));
       return false;
-    } finally { setLoadingPage(false); }
+    } finally {
+      if (historyRequest.current === controller) historyRequest.current = null;
+      if (epoch === authEpoch.current) setLoadingPage(false);
+    }
   }
 
   async function refresh() {
+    const epoch = authEpoch.current;
     setCursors([undefined]); setPageNumber(0); setEditor(null);
     await loadPage(undefined);
+    if (epoch === authEpoch.current) setHistoryVersion(previous => previous + 1);
   }
 
   async function mutate(identity: string, action: (key: string) => Promise<unknown>, success: string): Promise<boolean> {
     if (!session) return false;
+    const epoch = authEpoch.current;
     setBusy(true); setError(""); setNotice("");
     const key = pendingKeys.current.get(identity) ?? crypto.randomUUID();
     pendingKeys.current.set(identity, key);
     try {
       await action(key);
+      if (epoch !== authEpoch.current) return false;
       pendingKeys.current.delete(identity);
       setNotice(success);
       await refresh();
-      return true;
+      return epoch === authEpoch.current;
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) { setPage(null); setSession(null); router.replace("/login"); return false; }
+      if (epoch !== authEpoch.current) return false;
+      if (reason instanceof ApiError && reason.status === 401) { clearSession(); return false; }
       setError(message(reason));
       return false;
     } finally { setBusy(false); }
@@ -133,7 +179,7 @@ export default function Dashboard() {
   async function signOut() {
     if (!session) return;
     setBusy(true); setError("");
-    try { await logout(session.csrf_token); setSession(null); setPage(null); router.replace("/login"); }
+    try { await logout(session.csrf_token); clearSession(); }
     catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
@@ -169,7 +215,7 @@ export default function Dashboard() {
     <aside className="sidebar" aria-label="Dashboard navigation">
       <Link href="/dashboard" className="sidebar-brand"><span className="brand-mark">✦</span><span>Sakhi <strong>AI</strong></span></Link>
       <p className="sidebar-caption">YOUR SPACE</p>
-      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a></nav>
+      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a><a href="#calendar"><span aria-hidden="true">▦</span> Calendar &amp; stats</a></nav>
       <div className="sidebar-bottom"><p>Your records are for your own reference. No medical conclusions are made here.</p><button type="button" className="text-button" onClick={signOut} disabled={busy}>Sign out <span aria-hidden="true">↗</span></button></div>
     </aside>
     <main className="dashboard-main" id="overview">
@@ -185,7 +231,7 @@ export default function Dashboard() {
           {!loadingPage && page && page.items.length > 0 && <ol className="period-list">{page.items.map(period => <li key={period.id} className="period-item"><div className="period-rail"><span /></div><div className="period-body"><div className="period-row"><div><h3>{readableDate(period.start_date)}</h3><p>{period.end_date ? `Ended ${readableDate(period.end_date)}` : "Ongoing · end date not recorded"}</p></div><span className={`status-pill ${period.end_date ? "complete" : "ongoing"}`}>{period.end_date ? "Completed" : "Ongoing"}</span></div><div className="period-actions">{!period.end_date && <button type="button" onClick={() => edit(period, "end")}>Add end date</button>}<button type="button" onClick={() => edit(period, "correct")}>Correct</button><button type="button" className="danger-link" onClick={() => void remove(period)}>Delete</button></div>{editor?.period.id === period.id && <form className="edit-form" onSubmit={saveEdit}><h4>{editor.mode === "end" ? "Complete this period" : "Correct this record"}</h4>{editor.mode === "correct" && <><label htmlFor="edit-start">Start date</label><input id="edit-start" type="date" required value={editStart} onChange={event => setEditStart(event.target.value)} /></>}<label htmlFor="edit-end">End date {editor.mode === "correct" ? "(leave blank if ongoing)" : ""}</label><input id="edit-end" type="date" required={editor.mode === "end"} min={editor.mode === "end" ? period.start_date : undefined} value={editEnd} onChange={event => setEditEnd(event.target.value)} />{editor.mode === "correct" && <><label htmlFor="edit-timezone">Time zone</label><input id="edit-timezone" required value={editTimezone} maxLength={64} onChange={event => setEditTimezone(event.target.value)} /></>}<div className="edit-buttons"><button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button><button type="button" className="button button-outline" onClick={() => setEditor(null)}>Cancel</button></div></form>}</div></li>)}</ol>}
           <div className="pagination"><button className="button button-outline" type="button" onClick={previousPage} disabled={loadingPage || pageNumber === 0}>← Previous</button><span>Page {pageNumber + 1}</span><button className="button button-outline" type="button" onClick={nextPage} disabled={loadingPage || !page?.next_cursor}>Next →</button></div><p className="history-note">Your history can change between pages when records are edited or deleted.</p>
         </div>
-      </section><footer className="dashboard-footer">Sakhi AI · A private record of what you choose to share · Educational prototype</footer>
+      </section><CalendarAnalytics refreshKey={historyVersion} onUnauthorized={clearSession} /><footer className="dashboard-footer">Sakhi AI · A private record of what you choose to share · Educational prototype</footer>
     </main>
   </div>;
 }

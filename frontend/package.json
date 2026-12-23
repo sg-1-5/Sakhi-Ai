@@ -11,8 +11,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node tests/api.test.mjs",
+    "test": "node tests/api.test.mjs && node tests/calendar-analytics.test.mjs",
     "test:e2e": "node tests/dashboard.e2e.mjs",
+    "test:calendar-e2e": "node tests/calendar.e2e.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

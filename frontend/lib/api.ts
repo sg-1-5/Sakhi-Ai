@@ -32,6 +32,7 @@ type RequestOptions = {
   csrf?: string;
   idempotencyKey?: string;
   ifMatch?: number;
+  signal?: AbortSignal;
 };
 
 export async function requestApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -56,6 +57,7 @@ export async function requestApi<T>(path: string, options: RequestOptions = {}):
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       credentials: "same-origin",
       cache: "no-store",
+      signal: options.signal,
     });
   } catch {
     throw new ApiError(503);
@@ -75,7 +77,7 @@ export const register = (email: string, password: string, key: string) =>
   });
 export const login = (email: string, password: string) =>
   requestApi<Session>("/api/v1/auth/login", { method: "POST", body: { email, password } });
-export const currentSession = () => requestApi<Session>("/api/v1/auth/session");
+export const currentSession = (signal?: AbortSignal) => requestApi<Session>("/api/v1/auth/session", { signal });
 export const logout = (csrf: string) =>
   requestApi<void>("/api/v1/auth/session", { method: "DELETE", csrf });
 
@@ -86,8 +88,8 @@ export function historyQuery(limit: number, cursor?: string, from?: string, thro
   if (through) query.set("through_date", through);
   return `/api/v1/cycles?${query.toString()}`;
 }
-export const cycleHistory = (limit: number, cursor?: string, from?: string, through?: string) =>
-  requestApi<CyclePage>(historyQuery(limit, cursor, from, through));
+export const cycleHistory = (limit: number, cursor?: string, from?: string, through?: string, signal?: AbortSignal) =>
+  requestApi<CyclePage>(historyQuery(limit, cursor, from, through), { signal });
 
 export const startPeriod = (date: string, timezone: string, csrf: string, key: string) =>
   requestApi<Period>("/api/v1/periods", {

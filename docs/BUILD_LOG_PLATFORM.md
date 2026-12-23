@@ -587,3 +587,42 @@ The first automated WCAG A/AA scan found **four** mobile text contrast failures 
 | `git diff --check` and trailing-whitespace check of new frontend files | Both passed after this log update. |
 
 Remaining limits: no full Docker Compose runtime test, HTTPS production-cookie browser test, external proxy/APM telemetry review, or comprehensive assistive-technology audit was run. Production requires the browser-visible origin in backend `AUTH_ALLOWED_ORIGINS` and verification that proxies do not log sensitive cycle-history query values. The Compose frontend environment change still needs shared infrastructure review. No backend, AI-service or shared-contract source changed; no commit, push or merge was made.
+
+## Sprint 3B calendar and descriptive history — 2026-12-23
+
+Fetched `origin/develop` (`4c4e764`) and confirmed the clean, committed Sprint 3A head `4595cee`. Created isolated `feature/platform-calendar-analytics` from that exact dependent head. The active cycle-history API checkout, Sprint 3A branch and other worktrees were left unchanged. No backend, AI-service, shared contract or migration files were edited.
+
+Added a responsive monthly calendar with month and year controls, recorded completed-period spans, and an ongoing-start marker. Local `YYYY-MM-DD` arithmetic uses UTC calendar components solely to avoid machine-timezone shifts; it does not convert health dates into timestamps. Ongoing records mark only their observed start because an unrecorded end does not establish every intervening day. The dashboard also shows completed-period durations (inclusive start/end dates) and intervals between consecutive **loaded recorded starts**, with explicit denominators, ranges and simple charts. These are descriptive measurements: missing records are unknown and no predictions or clinical classifications are shown.
+
+The new panel calls only authenticated `GET /api/v1/cycles`, with the existing inclusive `from_date` and `through_date` filters. It reads at most three pages of 100, deduplicates repeated IDs, and flags both repeated records and a remaining cursor. It states that pages are not a frozen snapshot, so even a final page cannot prove no omission. The original eight-record history list and period-write flow remain available. The analytics panel unmounts and clears in-memory records when the parent session expires or is rejected; it stores no health data in browser storage. The calendar-specific browser test uses synthetic mocked API responses; the existing browser suite uses a restricted-role backend and isolated PostgreSQL.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **18 passed, 0 failed, 0 skipped**: nine existing API tests and nine calendar/statistics/pagination regressions. |
+| `npm run test:calendar-e2e` | **7 browser steps passed, 0 failed**: bounded pagination, calendar navigation, filtered requests, mobile axe scan, browser storage, partial-history warning and session expiry. |
+| `npm run test:e2e` | **14 browser steps passed, 0 failed** against a production Next build and unchanged backend using a fresh PostgreSQL 17 cluster, restricted runtime role and synthetic accounts. The optional direct database-expiry step was not selected; advertised session expiry and logout were verified. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | Passed. The final production build generated the four application routes. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` on disposable `sakhi_calendar_test` | Passed through revision `20261212_04`. |
+| `git diff --check` | Passed after this log update. |
+
+The first calendar browser scan exposed invalid ARIA grid roles; replacing them with a labeled date group produced zero automated WCAG A/AA violations at 390 px and no horizontal overflow. A test locator also needed exact matching after accessible labels were improved. The browser test first ran with a synthetic mocked history service, then the Sprint 3A authenticated suite ran against the isolated real backend and database. Docker Desktop's Linux engine remained unavailable, so no full Compose runtime startup was claimed. Existing production HTTPS cookie behavior, external proxy/APM telemetry and comprehensive assistive-technology behavior were not tested. The two disposable cluster directories and both local application servers were stopped and removed after testing; development databases and volumes were untouched. No commit, push or merge was made.
+
+## Sprint 3B final acceptance review — 2026-12-23
+
+Fetched the latest `origin/develop` at `1582062`; the committed Sprint 3A head remains `4595cee` and is **not** an ancestor of develop. Sprint 3B therefore remains dependent on Sprint 3A and must not be submitted independently to develop. The Sprint 3A session-expiry timer was present and preserved. Source inspection confirmed that its Docker build context excluded the imported `frontend/lib/` directory, so a frontend image build would omit the API client. Added only `!lib/` and `!lib/**` to the frontend Docker whitelist and a focused test; the same correction needs review/backport in Sprint 3A before that PR merges.
+
+Reviewed leap and cross-month dates, inclusive completed durations, chronological start ordering, explicit interval/duration denominators, nullable ongoing records and local-date handling across IANA zones. Ongoing records still mark only their start; unmarked days remain unknown. Bounded history continues to flag remaining pages, duplicate IDs and the lack of a frozen snapshot. A confirmed request-lifecycle gap allowed a paginated calendar fetch to continue after logout and potentially send the old cursor with a changed account session. Added `AbortSignal` forwarding through the frontend API client, cancellation checks before and after each loaded page, and component cleanup. The parent dashboard now cancels in-flight history requests, rejects late responses using a session epoch and clears date/editor/idempotency state on logout, expiry or unauthorized responses. No backend, AI-service, shared contract, prediction or clinical logic changed.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | **21 passed, 0 failed, 0 skipped**: 11 API/client tests and 10 calendar/statistics/pagination tests. |
+| `npm run test:calendar-e2e` with installed Chrome | **9 browser steps passed, 0 failed**. Includes leap/cross-month display, month/year navigation, filters, 300-record cap, duplicate-page warning, expiry, and delayed old-account page cancellation after logout/account change. Mobile axe A/AA scan reported zero violations and no horizontal overflow. |
+| `npm run test:e2e` against production Next, unchanged backend and disposable restricted-role PostgreSQL | **15 browser steps passed, 0 failed**, including registration, login, period mutations, account isolation, CSRF/Origin, idempotency, cookie clearing and a forced database-session expiry in the `_test` database. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | All passed on the final frontend source. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| Alembic `upgrade head` in disposable PostgreSQL 17 | Passed through `20261212_04`. |
+| `docker compose config --quiet` with synthetic values | Passed. `docker info` could not connect to the Docker Desktop Linux engine, so full Compose startup/image build was unavailable. |
+| `git diff --check` and new-file trailing-whitespace check | Passed after this log update. |
+
+The PostgreSQL cluster was bound to loopback port 15433 and used a new `sakhi_dashboard_test` database; the existing development service and volumes were untouched. The temporary backend, frontend and cluster were stopped, and the verified temporary cluster directory was removed. The PostgreSQL log contained no synthetic account email or period date values. Browser storage and CacheStorage remained empty; all observed API responses were `no-store`. Production HTTPS cookies, external proxy/APM telemetry, comprehensive assistive-technology testing and Docker image startup remain unverified. No commit, push or merge was made.
