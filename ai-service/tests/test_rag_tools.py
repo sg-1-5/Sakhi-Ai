@@ -1,5 +1,8 @@
 import asyncio
+import hashlib
 import json
+
+import pytest
 
 from app.agent_experiment import SyntheticToolWorkflow
 from app.inference import InferenceBudget, InferenceCall, ProviderReply
@@ -110,6 +113,42 @@ def test_final_renderer_rejects_fabricated_or_mutated_source_citations():
     ).model_dump(mode="json")
     assert evidence["hits"]
     evidence["hits"][0]["chunk_id"] = "fabricated-citation"
+    rendered = registry.render_final([{"tool": tool.name, "result": evidence}])
+    assert rendered is not None
+    assert "don't have enough approved educational evidence" in rendered
+
+
+def test_rag_rejects_rehashed_forged_chunk_at_admission_and_final_render():
+    documents, approvals = synthetic_documents()
+    document = documents[0]
+    trusted = ingest_document(document, approvals)[0]
+    forged_text = "forged text carrying approved source metadata"
+    forged_hash = hashlib.sha256(forged_text.encode()).hexdigest()
+    forged_id = hashlib.sha256(
+        f"{trusted.source_id}:{trusted.document_id}:{trusted.version}:{forged_hash}".encode()
+    ).hexdigest()[:32]
+    forged = trusted.model_copy(
+        update={"text": forged_text, "content_hash": forged_hash, "chunk_id": forged_id}
+    )
+    assert not approvals.eligible_chunk(forged)
+    with pytest.raises(ValueError, match="forged chunks"):
+        InMemoryKnowledgeIndex(
+            (forged,),
+            DeterministicHashEmbedding(),
+            eligibility=approvals.eligible_chunk,
+        )
+
+    index = InMemoryKnowledgeIndex(
+        (trusted,), DeterministicHashEmbedding(), eligibility=approvals.eligible_chunk
+    )
+    registry = synthetic_rag_registry(index, source_registry=approvals)
+    tool = registry.get("medical_knowledge_search")
+    evidence = asyncio.run(
+        tool.handler(tool.validate({"query": "menstrual cycle calendar"}))
+    ).model_dump(mode="json")
+    assert evidence["hits"]
+    assert all(hit["chunk_id"] != forged_id for hit in evidence["hits"])
+    evidence["hits"][0].update({"chunk_id": forged_id, "text": forged_text})
     rendered = registry.render_final([{"tool": tool.name, "result": evidence}])
     assert rendered is not None
     assert "don't have enough approved educational evidence" in rendered

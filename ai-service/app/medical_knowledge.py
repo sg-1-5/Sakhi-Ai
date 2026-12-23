@@ -199,12 +199,24 @@ class MedicalSourceRegistry:
     def eligible_chunk(self, chunk: DocumentChunk) -> bool:
         key = (chunk.source_id, chunk.document_id, chunk.version)
         entry = self._documents.get(key)
-        return bool(
-            entry
-            and self.state(*key) == DocumentState.APPROVED
-            and chunk.document_hash == entry[1]
-            and chunk.source_url == entry[0].source_url
-            and chunk.publisher == entry[0].publisher
+        if not entry or self.state(*key) != DocumentState.APPROVED:
+            return False
+        document, approved_hash = entry
+        return _chunk_matches_document(
+            chunk,
+            source_id=document.source_id,
+            document_id=document.document_id,
+            version=document.version,
+            source_url=document.source_url,
+            publisher=document.publisher,
+            language=document.language,
+            license_status=document.license_status,
+            clinical_review=document.clinical_review_status,
+            clinical_review_evidence=document.clinical_reviewer_provenance,
+            clinical_reviewer_role=None,
+            topic=document.topic,
+            normalized_content=normalize_text(document.content),
+            normalized_content_sha256=approved_hash,
         )
 
     def withdraw(self, source_id: str, document_id: str, version: str) -> None:
@@ -401,6 +413,52 @@ class DocumentChunk(KnowledgeModel):
         return self
 
 
+def _chunk_matches_document(
+    chunk: DocumentChunk,
+    *,
+    source_id: str,
+    document_id: str,
+    version: str,
+    source_url: str,
+    publisher: str,
+    language: str,
+    license_status: LicenseStatus,
+    clinical_review: ClinicalReviewStatus,
+    clinical_review_evidence: str | None,
+    clinical_reviewer_role: str | None,
+    topic: str | None,
+    normalized_content: str,
+    normalized_content_sha256: str,
+) -> bool:
+    """Verify registry-owned normalized body, offsets, hashes, and stable identity."""
+    if (
+        chunk.source_id != source_id
+        or chunk.document_id != document_id
+        or chunk.version != version
+        or chunk.source_url != source_url
+        or chunk.publisher != publisher
+        or chunk.language != language
+        or chunk.license_status != license_status
+        or chunk.clinical_review != clinical_review
+        or chunk.clinical_review_evidence != clinical_review_evidence
+        or chunk.clinical_reviewer_role != clinical_reviewer_role
+        or (topic in Topic._value2member_map_ and chunk.topic.value != topic)
+        or chunk.document_hash != normalized_content_sha256
+        or chunk.start_offset < 0
+        or chunk.end_offset > len(normalized_content)
+        or chunk.end_offset <= chunk.start_offset
+        or normalized_content[chunk.start_offset : chunk.end_offset] != chunk.text
+    ):
+        return False
+    content_hash = hashlib.sha256(chunk.text.encode("utf-8")).hexdigest()
+    if chunk.content_hash != content_hash:
+        return False
+    expected_id = hashlib.sha256(
+        f"{source_id}:{document_id}:{version}:{content_hash}".encode()
+    ).hexdigest()[:32]
+    return chunk.chunk_id == expected_id
+
+
 class ChunkEligibility(Protocol):
     def eligible_chunk(self, chunk: DocumentChunk) -> bool: ...
 
@@ -455,6 +513,9 @@ class SourceApprovalRegistry:
         if len(entries) != len(sources):
             raise ValueError("Duplicate source approval entry.")
         self._sources = MappingProxyType(entries)
+        # Populated only after exact content has matched the approved digest and
+        # all approved metadata. This is the trusted body used for chunk checks.
+        self._trusted_documents: dict[tuple[str, str, str], ReferenceDocument] = {}
 
     def approve(self, document: ReferenceDocument) -> bool:
         if document.clinical_review == ClinicalReviewStatus.REJECTED:
@@ -473,7 +534,7 @@ class SourceApprovalRegistry:
                 and item.version == document.version
             )
         )
-        return bool(
+        is_approved = bool(
             source
             and len(approved) == 1
             and approved[0].source_url == document.source_url
@@ -506,11 +567,19 @@ class SourceApprovalRegistry:
             and document.license_status
             in (LicenseStatus.VERIFIED_REUSE, LicenseStatus.PUBLIC_DOMAIN)
         )
+        if is_approved:
+            self._trusted_documents[
+                (document.source_id, document.document_id, document.version)
+            ] = document
+        return is_approved
 
     def eligible_chunk(self, chunk: DocumentChunk) -> bool:
-        """Check a chunk against immutable source-approved exact document metadata."""
+        """Check every chunk field against the exact approved document body."""
         source = self._sources.get(chunk.source_id)
-        if source is None:
+        document = self._trusted_documents.get(
+            (chunk.source_id, chunk.document_id, chunk.version)
+        )
+        if source is None or document is None:
             return False
         approved = tuple(
             item
@@ -519,17 +588,24 @@ class SourceApprovalRegistry:
         )
         return bool(
             len(approved) == 1
-            and chunk.source_url == approved[0].source_url
-            and chunk.publisher == approved[0].publisher
-            and chunk.language == approved[0].language
+            and _chunk_matches_document(
+                chunk,
+                source_id=document.source_id,
+                document_id=document.document_id,
+                version=document.version,
+                source_url=document.source_url,
+                publisher=document.publisher,
+                language=document.language,
+                license_status=document.license_status,
+                clinical_review=document.clinical_review,
+                clinical_review_evidence=document.clinical_review_evidence,
+                clinical_reviewer_role=document.clinical_reviewer_role,
+                topic=None,
+                normalized_content=normalize_text(document.content),
+                normalized_content_sha256=approved[0].normalized_content_sha256,
+            )
             and chunk.topic in approved[0].topics
-            and chunk.document_hash == approved[0].normalized_content_sha256
             and chunk.license_status == source.license_status
-            and chunk.license_status
-            in (LicenseStatus.VERIFIED_REUSE, LicenseStatus.PUBLIC_DOMAIN)
-            and chunk.clinical_review == approved[0].clinical_review
-            and chunk.clinical_review_evidence == approved[0].clinical_review_evidence
-            and chunk.clinical_reviewer_role == approved[0].clinical_reviewer_role
             and chunk.source_url in source.allowed_urls
         )
 
@@ -747,6 +823,10 @@ class InMemoryKnowledgeIndex:
         self._by_id = by_id
         self._embedder = embedder
         self._eligibility = eligibility or (lambda _chunk: True)
+        if eligibility is not None and any(
+            not eligibility(chunk) for chunk in self._chunks
+        ):
+            raise ValueError("Ineligible or forged chunks cannot enter the index.")
         vectors = (
             ()
             if embedder is None
@@ -773,7 +853,8 @@ class InMemoryKnowledgeIndex:
             raise ValueError("Embedding dimensions must be consistent.")
 
     def get_chunk(self, chunk_id: str) -> DocumentChunk | None:
-        return self._by_id.get(chunk_id)
+        chunk = self._by_id.get(chunk_id)
+        return chunk if chunk is not None and self._eligibility(chunk) else None
 
     def vector_search(self, query: str, *, top_k: int = 3) -> tuple[RetrievalHit, ...]:
         if not 1 <= top_k <= 10:

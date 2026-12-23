@@ -39,14 +39,22 @@ def main():
         state=DocumentState.APPROVED,
     )
     registry = MedicalSourceRegistry((governed,), clock=lambda: now[0])
+    chunks = tuple(
+        chunk.model_copy(
+            update={
+                "clinical_review": governed.clinical_review_status,
+                "clinical_review_evidence": governed.clinical_reviewer_provenance,
+                "clinical_reviewer_role": None,
+            }
+        )
+        for chunk in chunks
+    )
     index = InMemoryKnowledgeIndex(chunks, None, eligibility=registry.eligible_chunk)
     print("approved synthetic retrieval:", bool(index.keyword_search("cycle calendar")))
-    print(
-        "unapproved source retrieval:",
-        InMemoryKnowledgeIndex(
-            chunks, None, eligibility=lambda _: False
-        ).keyword_search("cycle calendar"),
-    )
+    try:
+        InMemoryKnowledgeIndex(chunks, None, eligibility=lambda _: False)
+    except ValueError:
+        print("unapproved source retrieval: rejected during index admission")
     now[0] = datetime(2026, 12, 24, tzinfo=UTC)
     print("expired document retrieval:", index.keyword_search("cycle calendar"))
     now[0] = datetime(2026, 12, 23, tzinfo=UTC)

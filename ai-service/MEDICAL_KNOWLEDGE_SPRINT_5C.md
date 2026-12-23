@@ -50,3 +50,27 @@ Precision divides by k=3 including empty slots. Recall, MRR, nDCG and relevant a
 ## Interview concepts
 
 Explain why source-qualified identity prevents collisions; why an approval binds content hash and version; why copyright permission and clinical review are separate; why eligibility must be checked after ANN retrieval; why tombstones alone need a query-time state filter; why RRF combines rankings without treating scores as calibrated probabilities; why abstention thresholds require held-out evaluation; and why synthetic retrieval metrics cannot establish clinical quality.
+
+### Forged-chunk integrity correction · 2026-12-23
+
+Chunk trust is now checked against the registry-owned normalized approved document body. `MedicalSourceRegistry` checks source/document/version and metadata identity, document digest, exact body slice at the declared offsets, chunk digest and derived chunk ID. `SourceApprovalRegistry` binds a candidate body's content only after its exact approved hash and metadata pass, then applies the same integrity checks to chunks. Governed index insertion rejects ineligible chunks and direct lookup rechecks eligibility; retrieval, context construction and final grounded citation validation continue to apply the registry check. Synthetic regressions cover forged text with recomputed chunk hash/ID, changed offsets, both registries, index admission, context assembly and citation validation.
+
+#### Verification follow-up
+
+The approved isolated environment `/tmp/sakhi-sprint5c-verify` was created with Python 3.12.13, but dependency installation could not reach the configured package index (DNS/network unavailable). No embedding model or model weights were installed or downloaded. Read-only local environments supplied pytest and Ruff for the supported checks.
+
+| Check | Actual result |
+|---|---|
+| Forged-chunk governance regression: `pytest ... tests/test_medical_knowledge.py -k forged_chunk` | **2 passed**. |
+| Full medical knowledge module: `pytest ... tests/test_medical_knowledge.py` | **24 passed**. |
+| Full AI suite: `pytest ...` | **Blocked at collection** (exit 2): unavailable `langchain_core`, `jsonschema`, `jwt` and `cryptography` dependencies. |
+| Shared contracts: `python -m unittest discover -s contracts -v` | **4 passed**. |
+| Offline RAG and Sprint 5C demos | Both passed using synthetic data only. |
+| Forged RAG smoke check | Passed: a rehashed/reidentified forged chunk was rejected by approval, omitted from retrieval and rejected by the final renderer. |
+| Ruff lint: `ruff check .` | Passed. |
+| Ruff format on the four changed Python files | Passed; all four are formatted. |
+| Ruff format across the full AI service | Reports two pre-existing files to reformat: `app/history_adapter.py` and `tests/test_health.py`. |
+| `pip check` in the available local test environment | No broken installed requirements found; declared AI dependencies remain incomplete because installation was network-blocked. |
+| `git diff --check` | Passed. |
+
+The requested full AI suite and collected `test_rag_tools.py` regressions remain unverified in pytest because their LangChain dependencies are unavailable. The runtime RAG forged-chunk smoke check and both offline demonstrations passed.

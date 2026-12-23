@@ -95,6 +95,95 @@ def test_ingestion_normalizes_chunks_and_bounds_overlap():
     assert len({chunk.chunk_id for chunk in chunks}) == len(chunks)
 
 
+def _forged_chunk_text(chunk):
+    forged_text = "forged text carrying approved source metadata"
+    digest = hashlib.sha256(forged_text.encode()).hexdigest()
+    forged_id = hashlib.sha256(
+        f"{chunk.source_id}:{chunk.document_id}:{chunk.version}:{digest}".encode()
+    ).hexdigest()[:32]
+    return chunk.model_copy(
+        update={"text": forged_text, "content_hash": digest, "chunk_id": forged_id}
+    )
+
+
+def _governed_chunk(chunk, *, evidence):
+    return chunk.model_copy(
+        update={
+            "clinical_review": ClinicalReviewStatus.APPROVED,
+            "clinical_review_evidence": evidence,
+            "clinical_reviewer_role": None,
+        }
+    )
+
+
+def test_source_approval_registry_rejects_forged_chunk_across_rag_stages():
+    doc, approvals = _approved_doc("Trusted synthetic evidence body.")
+    trusted = ingest_document(doc, approvals)[0]
+    forged = _forged_chunk_text(trusted)
+    # Re-approval binds the verified source document body for later chunk checks.
+    assert approvals.approve(doc)
+    assert approvals.eligible_chunk(trusted)
+    assert not approvals.eligible_chunk(forged)
+
+    with pytest.raises(ValueError, match="forged chunks"):
+        InMemoryKnowledgeIndex((forged,), None, eligibility=approvals.eligible_chunk)
+
+    index = InMemoryKnowledgeIndex(
+        (trusted,), None, eligibility=approvals.eligible_chunk
+    )
+    assert index.get_chunk(forged.chunk_id) is None
+    forged_hit = RetrievalHit(chunk=forged, score=0.9)
+    assert assemble_context((forged_hit,), eligibility=approvals.eligible_chunk) == ""
+    with pytest.raises(ValueError, match="Insufficient evidence"):
+        validate_grounded_answer(
+            GroundedAnswer(
+                answer="forged text carrying approved source metadata",
+                abstained=False,
+                citations=(Citation(chunk_id=forged.chunk_id, quote=forged.text),),
+            ),
+            (forged_hit,),
+            eligibility=approvals.eligible_chunk,
+        )
+
+
+def test_medical_source_registry_rejects_forged_chunk_body_and_identity():
+    doc, approvals = _approved_doc("Trusted synthetic evidence body.")
+    trusted = ingest_document(doc, approvals)[0]
+    governed = GovernedDocument(
+        source_id=doc.source_id,
+        document_id=doc.document_id,
+        publisher=doc.publisher,
+        source_url=doc.source_url,
+        title=doc.title,
+        topic=doc.topics[0].value,
+        language=doc.language,
+        version=doc.version,
+        content=doc.content,
+        retrieved_on=doc.retrieved_on,
+        license_status=LicenseStatus.PUBLIC_DOMAIN,
+        license_evidence="Synthetic test only.",
+        clinical_review_status=ClinicalReviewStatus.APPROVED,
+        clinical_reviewer_provenance="Synthetic test marker.",
+        clinical_review_scope="integrity test only",
+        approval_expires_at=datetime(2027, 1, 1, tzinfo=UTC),
+        state=DocumentState.APPROVED,
+    )
+    registry = MedicalSourceRegistry((governed,))
+    trusted = trusted.model_copy(
+        update={
+            "clinical_review": ClinicalReviewStatus.APPROVED,
+            "clinical_review_evidence": "Synthetic test marker.",
+            "clinical_reviewer_role": None,
+        }
+    )
+    assert registry.eligible_chunk(trusted)
+    assert not registry.eligible_chunk(_forged_chunk_text(trusted))
+    wrong_offset = trusted.model_copy(
+        update={"start_offset": 1, "end_offset": len(trusted.text) + 1}
+    )
+    assert not registry.eligible_chunk(wrong_offset)
+
+
 def test_governed_registry_exact_hash_expiry_withdrawal_and_stale_index():
     from datetime import datetime
 
@@ -123,6 +212,10 @@ def test_governed_registry_exact_hash_expiry_withdrawal_and_stale_index():
     registry = MedicalSourceRegistry((item,), clock=lambda: now[0])
     fixture_doc, fixture_approval = _approved_doc("synthetic educational label only")
     chunks = ingest_document(fixture_doc, fixture_approval)
+    chunks = tuple(
+        _governed_chunk(chunk, evidence=item.clinical_reviewer_provenance)
+        for chunk in chunks
+    )
     # The governed registry evaluates existing source-qualified index entries.
     index = InMemoryKnowledgeIndex(chunks, None, eligibility=registry.eligible_chunk)
     assert index.keyword_search("synthetic educational label")
@@ -565,6 +658,7 @@ def test_approval_change_during_provider_generation_abstains(change):
         state=DocumentState.APPROVED,
     )
     source_registry = MedicalSourceRegistry((governed,), clock=lambda: now[0])
+    chunk = _governed_chunk(chunk, evidence=governed.clinical_reviewer_provenance)
     hit = RetrievalHit(chunk=chunk, score=0.9)
     sent = 0
 
@@ -632,6 +726,7 @@ def test_approval_change_after_context_assembly_blocks_provider_dispatch():
         state=DocumentState.APPROVED,
     )
     source_registry = MedicalSourceRegistry((governed,), clock=lambda: now[0])
+    chunk = _governed_chunk(chunk, evidence=governed.clinical_reviewer_provenance)
     calls = 0
     provider_sends = 0
 

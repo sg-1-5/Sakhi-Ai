@@ -1621,3 +1621,28 @@ The local environment `/tmp/sakhi-sprint4a-venv` supplied Python 3.12, pytest, R
 | `git diff --check` and `git diff --cached --check` | Passed |
 
 Infrastructure is still a local prototype. Registry persistence and authenticated approver workflow, concurrent update transactions, atomic external-index invalidation, thorough malicious metadata/citation race coverage, full bilingual adversarial evaluation, and clinical entailment review remain future work. Production medical content remains disabled pending item-level licensing/translation evidence and qualified clinical approval. Future pgvector work must include a version/hash eligibility join/filter at candidate retrieval and again before context generation, plus safe replacement and withdrawal invalidation.
+
+### Sprint 5C forged-chunk governance correction · 2026-12-23
+
+Preserved the pre-existing uncommitted `ai-service/app/medical_knowledge.py` work that validates `MedicalSourceRegistry` chunks against normalized approved document text, offsets, document/content hashes and derived identity. Completed the parallel `SourceApprovalRegistry` path: successful exact approval binds the trusted normalized document body for subsequent chunk checks, and chunk eligibility now validates the body slice, offsets, both hashes, derived ID and source metadata against that body. Governed index construction rejects entries that fail its eligibility callback, and direct indexed chunk lookup rechecks current eligibility. Existing retrieval, context and final citation eligibility checks remain in force.
+
+Added synthetic regressions that forge chunk text while recalculating its content hash and chunk ID, and mutate offsets. They cover both registries, index admission, chunk lookup, context assembly and grounded citation validation. No prior safety or semantic retrieval behavior was intentionally changed.
+
+| Check | Actual result |
+|---|---|
+| `python -m compileall -q app tests demonstrate_rag.py` | Passed (Python 3.14.7). |
+| `python -m unittest discover -s ../contracts -v` | **4 passed**. |
+| `git diff --check` | Passed. |
+| Focused forged-chunk tests: `pytest -q -p no:cacheprovider tests/test_medical_knowledge.py -k forged_chunk` | **2 passed**. |
+| Medical knowledge module: `pytest -q -p no:cacheprovider tests/test_medical_knowledge.py` | **24 passed**. |
+| Full AI suite: `pytest -q -p no:cacheprovider` | **Blocked at collection** (exit 2): packages unavailable offline (`langchain_core`, `jsonschema`, `jwt`, `cryptography`). |
+| Shared contracts: `python -m unittest discover -s contracts -v` | **4 passed**. |
+| `demonstrate_rag.py` and `demonstrate_sprint5c.py` | Both passed using invented text only. |
+| Forged-chunk RAG runtime smoke check | Passed: registry rejection, no forged retrieval result, and final renderer abstention for a forged ID/text pair with recomputed hash/ID. |
+| Ruff: `ruff check .` | Passed. |
+| Ruff format on the four changed Python files | Passed; all four are formatted. |
+| Ruff format across `ai-service/` | **Not clean**: two unchanged files would be reformatted, `app/history_adapter.py` and `tests/test_health.py`. |
+| `pip check` in the available local AI test environment | No broken installed requirements found; project-declared dependencies remain incomplete. |
+| `git diff --check` | Passed. |
+
+Approval was granted to install into `/tmp/sakhi-sprint5c-verify`. The Python 3.12.13 venv was created, but pip could not reach the package index because DNS/network access is unavailable. No embedding models or weights were installed or downloaded. An available local Python 3.14 environment supplied pytest and an external Ruff executable for checks that its dependencies supported. The full AI suite and pytest collection of `test_rag_tools.py` remain blocked by missing LangChain and other dependencies; the RAG runtime smoke check passed. No commit, push or merge was made.
