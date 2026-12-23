@@ -1679,3 +1679,38 @@ The 5D implementation is now preserved in local milestone commit `32ce9c1`, reba
 Kept the existing bounded deterministic cycle analytics and added `app/cycle_evaluation.py` with four reproducible synthetic histories. Each test forecast uses only earlier observed intervals, holding out the next interval. Results: 4 predictions, MAE **1.75 days**, RMSE **2.69 days**, empirical interval coverage **1.00**, abstention rate **0.00**. The tiny dataset is demonstrative only; a lightweight ML comparison is not justified. No clinical interpretation or validated accuracy claim.
 
 Verification in this continuation used `~/.venvs/sakhi-ai-completion/bin/python`; detailed full-suite results are recorded at the end of this log.
+
+### Sprint 6B · Relative synthetic monitoring · 2026-12-23
+
+Added `app/monitoring.py`: compares recorded interval gaps, completed durations and explicit symptom sets; emits typed explanation/certainty/priority; retains `None` unknown versus explicit empty set; prioritizes separately classified urgent input; and includes process-local duplicate prevention. No clinical threshold or diagnosis is used. Integration remains synthetic because the observation contract is unresolved.
+
+### Sprint 6C · Offline proactive reminder planning · 2026-12-23
+
+Added `app/reminders.py` with explicit opt-in and current consent checks, IANA timezone planning, quiet-hours deferral, past-due expiry, occurrence-key idempotency and mock-only execution. No network delivery exists. The in-memory execution store does not provide durable exactly-once behavior; persistent scheduler/outbox and DST edge policies require joint review.
+
+### Sprint 7A · Secure integration preparation · 2026-12-23
+
+Retained existing strict request/response validation, signed delegation verifier, in-memory replay guard, sanitized provider errors, bounded inference deadlines/budgets and mock adapters. Existing tests exercise malformed and unauthorized delegation and provider failure paths. Normal app startup does not install a delegation verifier. Shared Phase 1 trust and consent remain awaiting joint review; no real backend identity or records are wired.
+
+### Sprint 7B · Evaluation coverage inventory · 2026-12-23
+
+Added `app/evaluation_suite.py` to enumerate calibration/held-out scenarios and provide a local latency helper, plus chronological cycle metrics in 6A. Existing component suites cover concrete governance, memory, monitoring, authorization and provider branches. This is partial framework coverage: Hindi/Hinglish semantic quality, broad prompt-injection rates, full end-to-end scenarios, memory/resource profiling and provider-timeout distribution were not measured.
+
+### Sprint 7C · Production preparation · 2026-12-23
+
+Documented mock-safe configuration, local model controls, budgets, logging redaction expectations, operational runbook, rollback, security checklist and limitations in `ai-service/PRODUCTION_PREPARATION_SPRINT_7C.md`. Added `/readyz` separately from existing `/health`; readiness indicates configuration mode, not provider health. Production remains disabled; durable replay, key/consent/retention approvals and qualified clinical review are required.
+
+### Continuation verification · 2026-12-23
+
+| Command | Actual result |
+|---|---|
+| `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **624 passed** in 6.19 s. |
+| Focused memory, monitoring/reminder, cycle evaluation, analytics and agent regressions | **159 passed** before the readiness route was added; full suite above includes all final tests. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff check .` | Passed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check .` | Not clean: unchanged `LANGCHAIN_SPRINT_3B.md` and `app/history_adapter.py`, plus the readiness handler before formatting. The new handler has since been formatted; no unrelated file was changed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` from root | **4 passed**. |
+| `python demonstrate_conversational_memory.py` | Passed with synthetic records; cross-account search returned zero, withdrawal denied later access, and no provider data was sent. |
+| `python -c 'from app.cycle_evaluation import evaluate_chronologically; print(evaluate_chronologically())'` | `{'cases': 4, 'predictions': 4, 'abstentions': 0, 'mae_days': 1.75, 'rmse_days': 2.692582403567252, 'interval_coverage': 1.0, 'abstention_rate': 0.0}`. |
+| `python -m pip check` | No broken requirements found. |
+
+The initial suite run hung due to a synchronous lambda returning an async readiness coroutine. The handler was corrected to a native async endpoint; the targeted health tests and final full suite pass. No dependencies or model weights were downloaded. No platform-owned files or shared contracts were changed.
