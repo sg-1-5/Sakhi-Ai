@@ -154,6 +154,8 @@ try {
   });
   await mutation.goto(`${base}/dashboard`);
   await mutation.getByRole("heading", { name: "No records here yet" }).waitFor();
+  await mutation.getByText("0 loaded").waitFor();
+  const initialHistoryCalls = historyAfterMutation;
   await mutation.getByLabel("Start date", { exact: true }).fill("2020-05-01");
   await mutation.getByLabel("Time zone", { exact: true }).fill("UTC");
   await mutation.getByRole("button", { name: "Save period start" }).click();
@@ -161,7 +163,7 @@ try {
   await mutation.waitForURL("**/login", { timeout: 8000 });
   releaseMutation();
   await new Promise(resolve => setTimeout(resolve, 200));
-  assert.equal(historyAfterMutation, 1, "An expired mutation response triggered a history reload");
+  assert.equal(historyAfterMutation, initialHistoryCalls, "An expired mutation response triggered a history reload");
   assert.equal(await mutation.getByText("Period start recorded.").count(), 0);
   assert.equal(await mutation.getByText("2020-05-01").count(), 0);
   console.log("PASS late mutation response cannot restore sensitive state");

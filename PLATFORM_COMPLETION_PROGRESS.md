@@ -2,14 +2,15 @@
 
 Branch: `feature/platform-mvp-completion`. Isolated worktree:
 `C:/Users/BIT/Sakhi-Ai/.review-worktrees/platform-mvp-completion`.
-Base: `origin/develop` at `8dbbbf0e28e5f38860a32dea4570efacfff00074` (2026-12-23).
+Initial base: `origin/develop` at `8dbbbf0e28e5f38860a32dea4570efacfff00074` (2026-12-23).
+Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #29).
 
 ## Verified starting state
 
 - Sprint 3A and its Docker/session review corrections are in `develop`.
-- Sprint 3B was merged by PR #28 at `7f638bb` into **`main`**, not `develop`.
-  The fetched `origin/develop` still ends at `8dbbbf0`; it has no calendar
-  component. The separate calendar worktree and pushed branch were not changed.
+- Sprint 3B was first merged by PR #28 at `7f638bb` into **`main`**. Corrective
+  PR #29 then merged the same calendar head into `develop` at `205fece`.
+  The existing calendar worktree and branch were not changed.
 - ADR-010 is marked **proposal only**. Observation count meanings, incomplete
   windows, historical links, notes/receipt retention, and AI consent remain
   jointly unresolved. No observation model, migration, or public API is
@@ -21,7 +22,7 @@ Base: `origin/develop` at `8dbbbf0e28e5f38860a32dea4570efacfff00074` (2026-12-23
 
 | Milestone | Status | Commit | Verification |
 | --- | --- | --- | --- |
-| Workspace and approval audit | In progress | Pending | Remote and worktree inspection completed. |
+| Workspace and approval audit | Complete | `eb81559` | Remote, worktree, and corrected Sprint 3B merge verified. |
 | Sprint 2F observation persistence | Blocked by ADR-010 joint approval | None | No unapproved schema created. |
 | Sprint 2G observation APIs | Blocked by persistence and contract approval | None | No unapproved endpoint created. |
 | Sprint 3C notification preview | Pending typed synthetic mock | Pending | Pending. |
@@ -37,8 +38,8 @@ canonical observation persistence or APIs. They must also approve the exact
 AI-processing consent purpose and policy, delegation/key rotation, durable
 replay, tool grants, retention/deletion, and any real-data AI or notification
 processing. Person 1 must finish and merge PR #27 before a shared live AI
-adapter can be integrated. The team must reconcile PR #28 from `main` into
-`develop` before this branch can claim the calendar as part of its base.
+adapter can be integrated. Sprint 3B is now in `develop`; this branch uses it
+without duplicating the implementation.
 
 ## Exact resume instructions
 
