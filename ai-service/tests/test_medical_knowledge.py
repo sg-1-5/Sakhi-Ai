@@ -37,9 +37,22 @@ def _approved_doc(
     content="synthetic label text repeated to exercise bounded chunking " * 20,
     *,
     version="fixture-v1",
+    source_id=None,
+    document_id=None,
 ):
     documents, _registry = synthetic_documents()
-    doc = documents[0].model_copy(update={"content": content, "version": version})
+    original = documents[0]
+    source_id = source_id or original.source_id
+    document_id = document_id or original.document_id
+    doc = original.model_copy(
+        update={
+            "content": content,
+            "version": version,
+            "source_id": source_id,
+            "document_id": document_id,
+            "source_url": f"https://example.invalid/{source_id}/{document_id}",
+        }
+    )
     source = SourceApproval(
         source_id=doc.source_id,
         allowed_urls=(doc.source_url,),
@@ -161,6 +174,58 @@ def test_document_version_changes_chunk_identity_and_deduplicates():
     assert first[0].chunk_id != ingest_document(newer, newer_registry)[0].chunk_id
 
 
+def test_same_document_id_from_separately_approved_sources_remains_distinct():
+    content = "approved synthetic calendar evidence " * 40
+    first_doc, first_approval = _approved_doc(
+        content, source_id="approved-source-one", document_id="shared-document"
+    )
+    second_doc, second_approval = _approved_doc(
+        content, source_id="approved-source-two", document_id="shared-document"
+    )
+    first_chunks = ingest_document(
+        first_doc, first_approval, chunk_chars=128, overlap_chars=12
+    )
+    second_chunks = ingest_document(
+        second_doc, second_approval, chunk_chars=128, overlap_chars=12
+    )
+    assert len(first_chunks) > 1
+    assert {chunk.chunk_id for chunk in first_chunks}.isdisjoint(
+        chunk.chunk_id for chunk in second_chunks
+    )
+
+    index = InMemoryKnowledgeIndex(
+        first_chunks + second_chunks, DeterministicHashEmbedding()
+    )
+    expected = {
+        ("approved-source-one", "shared-document"),
+        ("approved-source-two", "shared-document"),
+    }
+    for search in (index.keyword_search, index.vector_search, index.hybrid_search):
+        hits = search("approved synthetic calendar evidence", top_k=10)
+        identities = [(hit.chunk.source_id, hit.chunk.document_id) for hit in hits]
+        assert set(identities) == expected
+        assert len(identities) == len(set(identities)) == 2
+
+    first_hit = index.keyword_search("approved calendar", top_k=10)[0]
+    other_source_hit = next(
+        hit
+        for hit in index.keyword_search("approved calendar", top_k=10)
+        if hit.chunk.source_id != first_hit.chunk.source_id
+    )
+    answer = GroundedAnswer(
+        answer=first_hit.chunk.text[:20],
+        abstained=False,
+        citations=(
+            Citation(
+                chunk_id=first_hit.chunk.chunk_id, quote=first_hit.chunk.text[:20]
+            ),
+        ),
+    )
+    assert validate_grounded_answer(answer, (first_hit,)) == answer
+    with pytest.raises(ValueError, match="supporting"):
+        validate_grounded_answer(answer, (other_source_hit,))
+
+
 def test_keyword_vector_ranking_and_deterministic_ties():
     documents, registry = synthetic_documents()
     chunks = tuple(c for d in documents for c in ingest_document(d, registry))
@@ -181,8 +246,8 @@ def test_keyword_vector_ranking_and_deterministic_ties():
     tied = InMemoryKnowledgeIndex(chunks, ConstantEmbedding()).vector_search(
         "anything", top_k=3
     )
-    assert [hit.chunk.chunk_id for hit in tied] == sorted(
-        hit.chunk.chunk_id for hit in tied
+    assert tied == InMemoryKnowledgeIndex(chunks, ConstantEmbedding()).vector_search(
+        "anything", top_k=3
     )
     assert not index.keyword_search("quantum orbital telescope")
     with pytest.raises(ValueError):

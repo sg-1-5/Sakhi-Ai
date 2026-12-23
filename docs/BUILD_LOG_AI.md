@@ -1,5 +1,54 @@
 # AI build log
 
+### Sprint 5B · Multilingual semantic retrieval experiment · 2026-12-23
+
+Implemented on `feature/ai-semantic-retrieval`, fast-forwarded to `origin/develop` at `0f8b38b` (`Merge pull request #19`). Confirmed that Sprint 5A is present, but its later PR #19 fixes from `39f8f31` were absent from the merge tree. Carried those fixes into this worktree: rejected review statuses cannot pass `allow_unreviewed`; publisher/version metadata is base64 encoded; abstention answers are application-owned with no citations; and grounded-answer validation uses only context passages that fit the bounded prompt. Context framing reduces delimiter ambiguity but cannot eliminate every prompt injection.
+
+Added `SentenceTransformerEmbeddingProvider` as a lazy optional CPU adapter. It requires an absolute local path ending in the pinned snapshot SHA, loads only local files, disables remote code, applies a bounded batch, uses E5's separate query/passage prefixes, and validates 384-dimensional finite unit vectors. No provider is instantiated at service startup. Following user approval, downloaded the two pinned model safetensors and required config/tokenizer files into `/tmp/sakhi-5b-semantic-models`; no model files or caches entered Git. The isolated `/tmp/sakhi-5b-semantic-venv` now has Sentence Transformers 6.3.0, Transformers 5.27.1, Hub 2.8.0, NumPy 2.5.5, scikit-learn 1.10.0, SciPy 1.18.1 and PyTorch 2.16.0+cpu. The default package-index PyTorch wheel started resolving NVIDIA CUDA dependencies, so that install was interrupted and PyTorch's official CPU wheel index was used instead. CUDA reports unavailable and `pip check` passes. `InMemoryKnowledgeIndex` uses explicit batch passage embedding when available, document-level deduplication for keyword and semantic retrieval, and reciprocal-rank fusion for hybrid retrieval. An index without an embedder remains keyword-only and raises for semantic search; the deterministic hash embedder is retained for tests only. The synthetic RAG registry exposes a trusted selected retrieval method and configurable minimum score.
+
+Added invented English, Hindi and Hinglish fixtures, multilingual retrieval metrics (Precision@k, Recall@k, MRR, nDCG@k and irrelevant-query abstention), and a CPU benchmark path for query latency, throughput, index construction/passage throughput and process RSS. The build log and `ai-service/SEMANTIC_RETRIEVAL_SPRINT_5B.md` record candidate model licenses, immutable revisions, safetensors sizes and limitations. MiniLM is Apache-2.0 at `e8f8c211226b894fcb81acc59f3b34ba3efd5f42`, and E5-small is MIT at `614241f622f53c4eeff9890bdc4f31cfecc418b3`; both expose 384-dimensional vectors. The model repositories are much larger because they contain alternate framework/optimized artifacts; the safetensors files are about 471 MB each.
+
+Measured both models in separate fresh CPU processes, with Hub and Transformers offline mode, one PyTorch thread, 9 synthetic documents, 12 synthetic queries, three warmup queries per retrieval method and 60 timed warm queries per method. Hardware was AMD Ryzen 5 7530U, x86_64 Linux. Cold-load time includes model loading and indexing nine passages; the OS file cache may already contain downloaded data. RSS is process peak and includes Python/PyTorch.
+
+| Model/method | Threshold | P@3 | R@3 | MRR | nDCG@3 | Irrelevant abstention accuracy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Keyword baseline | 0.15 | 0.3333 | 1.0000 | 0.8889 | 0.9180 | 1.0000 |
+| MiniLM semantic | 0.15 / 0.5 | 0.3333 | 1.0000 | 0.8148 | 0.8624 | 1.0000 |
+| MiniLM hybrid | 0.15 | 0.3333 | 1.0000 | 0.9444 | 0.9590 | 0.0000 |
+| MiniLM hybrid | 0.5 | 0.3333 | 1.0000 | 0.9444 | 0.9590 | 1.0000 |
+| E5 semantic | 0.15 / 0.5 / 0.7 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 |
+| E5 hybrid | 0.15 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 |
+| E5 hybrid | 0.5 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+
+Recall@3 was 1.0 in English, Hindi and Hinglish. Hybrid per-language MRR was **1.0 / 1.0 / 0.8333** (MiniLM) and **1.0 / 1.0 / 1.0** (E5). At threshold 0.5, both hybrid methods retained all relevant cases and abstained on all three irrelevant cases; E5 semantic-only did not abstain on irrelevant cases, even at threshold 0.7.
+
+| Model | Cold load + index | Passage/s | First semantic query | Warm semantic mean / p95 / qps | Warm hybrid mean / p95 / qps | Peak RSS / delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MiniLM | 8.40 s | 1.07 | 29.72 ms | 31.68 / 39.80 ms / 31.56 | 31.51 / 37.59 ms / 31.74 | 824.97 / 592.89 MB |
+| E5-small | 9.90 s | 0.91 | 34.00 ms | 35.81 / 40.93 ms / 27.92 | 34.46 / 38.17 ms / 29.02 | 864.20 / 631.59 MB |
+
+Recommend E5-small with hybrid retrieval and threshold 0.5 as the **experiment** default: it had higher synthetic MRR/nDCG and perfect irrelevant abstention under that threshold, at about 39 MB additional peak RSS and 3 ms slower warm hybrid latency than MiniLM. MiniLM is the lower-resource choice with a small ranking drop. This tiny authored fixture does not establish a production default or language/medical generalization.
+
+**Threshold selection was in-sample:** 0.5 was chosen after examining and then evaluating the same 12-query fixture. It was not calibrated on one set and independently measured on a separate holdout. The reported abstention performance is therefore potentially optimistic and is not independent validation.
+
+**Corrective RAG PR status:** PR #21, “Restore reviewed RAG safety regressions,” merged at `928042455efcaeabbd22a04fec5da8f320b929f1`. Its four protections are retained once in the integrated source and regression suite below. Sprint 5B adds semantic retrieval without changing those protections.
+
+#### Actual verification
+
+| Command/check | Actual result |
+| --- | --- |
+| Focused `pytest` for `test_medical_knowledge.py`, `test_rag_tools.py`, `test_semantic_embeddings.py`, `test_semantic_retrieval.py` | **35 passed**. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` | **592 passed** in 7.82 s. |
+| `python -m unittest discover -s contracts -v` | **3 passed**. |
+| `python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Changed AI files `ruff format --check --no-cache` | **9 files already formatted.** |
+| `/tmp/sakhi-5b-semantic-venv/bin/python -m pip check` | No broken requirements found. PyTorch is 2.16.0+cpu (`torch.cuda.is_available() == False`); Sentence Transformers is 6.3.0 and Transformers is 5.27.1. |
+| `python -W error::DeprecationWarning demonstrate_rag.py` | Both existing synthetic demo queries completed offline; no provider/network calls. |
+| Separate `/tmp/sakhi-5b-model-benchmark.py` process per model, with `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` | Both pinned safetensors loaded successfully on CPU. Quality, cold/warm latency, throughput and RSS are recorded above and in `ai-service/SEMANTIC_RETRIEVAL_SPRINT_5B.md`. |
+| `git diff --check` | Passed. |
+
+No source code changed during benchmark continuation, so the completed **592 passed** AI baseline was reused as requested. The multilingual fixtures are hand-authored and tiny; the benchmark is not a medical-quality or broad-language evaluation. Clinical behavior stays provisional and disabled for real users. The integration verification below reruns the full suite on the merged tree.
+
 ### PR #19 RAG review fixes recovered · 2026-12-23
 
 Compared original correction commit `39f8f31` with the current `develop` tree (`0f8b38b`). All four review fixes and their focused regressions were missing. Restored only the corresponding changes from `39f8f31` in `ai-service/app/medical_knowledge.py` and `ai-service/tests/test_medical_knowledge.py`; Sprint 5B semantic retrieval and embedding code was left intact.
@@ -22,7 +71,24 @@ Commands used `/tmp/sakhi-sprint3e-QoDIBd/bin/python` (Python 3.12). The Sprint 
 | AI format: `python -m ruff format --check --no-cache .` | **Failed on three pre-existing files**: `LANGCHAIN_SPRINT_3B.md`, `app/history_adapter.py`, and `tests/test_health.py`. |
 | Whitespace: `git diff --check` | Passed. |
 
-No embedding or retrieval ranking changes were made. No commit, push or merge was performed. The patch is ready for PR review; repository-wide formatting remains a pre-existing CI/readiness gap in the three files listed above.
+No embedding or retrieval ranking changes were made as part of this corrective history entry. The integration verification below records current results and rechecks formatting.
+
+### Sprint 5B integration verification · 2026-12-23
+
+Checkpointed the complete intended Sprint 5B change set locally as `23f6e24`, then integrated refreshed `origin/develop` at `4c4e764` (including PR #21 at `9280424`). The only merge conflicts were `medical_knowledge.py`, its RAG tests and this build log. Resolved those by retaining the upstream PR #21 implementation and its regressions once, preserving semantic/hybrid retrieval and its tests, and removing redundant copies of the three safety regressions. The remaining Sprint 5B test additions and all pre-existing tests are retained. The merge also contains the develop-side shared observation contract and platform documentation changes; they are not part of the feature-only diff.
+
+| Command/check | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` from `ai-service/` | **591 passed** in 5.23 s. |
+| Focused RAG and semantic suite, same interpreter/options, selecting `test_medical_knowledge.py`, `test_rag_tools.py`, `test_semantic_embeddings.py` and `test_semantic_retrieval.py` | **34 passed** in 0.78 s. |
+| Shared contracts: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed** in 0.037 s, including the merged observation contract. |
+| AI lint: `/tmp/sakhi-sprint3e-QoDIBd/bin/python -m ruff check --no-cache .` | All checks passed. |
+| Changed AI Python files: Ruff `format --check --no-cache` on the nine Sprint 5B Python files | **9 files already formatted.** |
+| Optional embedding environment: `/tmp/sakhi-5b-semantic-venv/bin/python -m pip --no-cache-dir check` | No broken requirements found. |
+| Offline demonstrations: `demonstrate_rag.py` and `evaluate_rag.py` (keyword-only multilingual baseline), with deprecation warnings treated as errors | Both completed without network/provider use. The baseline returned P@3 0.3333, R@3 1.0, MRR 0.8889, nDCG@3 0.9180 and irrelevant abstention accuracy 1.0. |
+| `git diff --check` and `git diff --cached --check` after conflict resolution | Passed with no whitespace diagnostics; no unmerged paths remain. |
+
+The PR #21 reconciliation did not alter retrieval ranking behavior; only duplicated safety regressions were removed. The MiniLM/E5 CPU measurements recorded above were therefore reused. Clinical behavior remains provisional and disabled for real users. No push or PR merge was performed.
 
 ## Sprint 4D · Synthetic symptom, bleeding and leakage analytics · 2026-12-23
 
@@ -1470,3 +1536,39 @@ Rechecked the RAG trust boundaries after integration. The reference-document sch
 | `git diff --check origin/develop...HEAD`, `git diff --check` and `git diff --cached --check` | Passed with no whitespace diagnostics. |
 
 The merge and checks were local. No PR was created and no feature branch was pushed. Hosted CI, joint architecture/security/safety review, qualified clinical review and item-level source reuse verification remain necessary before merge or any real corpus use.
+
+### Sprint 5B review corrections · 2026-12-23
+
+Qualified retrieval document identity as `(source_id, document_id)` for keyword/vector document deduplication and reciprocal-rank fusion. Ingestion chunk IDs now include the source identity, keeping citations distinct when separate approved sources reuse a document ID and content. Source approvals remain independently checked against each source's existing URL, metadata, license and normalized-content hash. A compatibility tie-break reproduces the prior hash ordering for existing unique-source documents, then orders colliding source identities deterministically. The four PR #21 safety corrections, pinned MiniLM/E5 revisions, local-only model loading, E5 query/passage prefixes, ranking behavior, citation checks and safe abstention remain intact.
+
+Made evaluator memory measurement portable without new dependencies. `resource` is imported conditionally; Linux reports current RSS from `/proc/self/status`, Windows uses the standard-library `ctypes` process working-set counters, and POSIX `getrusage` supplies peak RSS with platform-specific units. JSON now reports current and peak RSS separately with explicit `available`/`unavailable` status and null values when unavailable. The observed current RSS is treated as a lower bound if a platform's peak counter is unexpectedly smaller. Windows was simulated in tests; actual Windows execution remains unverified.
+
+| Verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider` | **595 passed** in 7.42 s. |
+| Focused RAG and semantic tests: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py tests/test_semantic_retrieval.py tests/test_evaluate_rag.py` | **31 passed** in 1.04 s. |
+| Shared contracts: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Ruff: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` from `ai-service/` | Passed. |
+| Changed-file format: Ruff `format --check` on `app/medical_knowledge.py`, `evaluate_rag.py`, and the two changed tests | **4 files already formatted**. |
+| Dependency check: `/tmp/sakhi-sprint4a-venv/bin/python -m pip check` | No broken requirements found. |
+| Offline `evaluate_rag.py`, `demonstrate_rag.py`, and multilingual keyword/hybrid demonstration | Passed with synthetic fixtures; the demonstration rendered retrieved synthetic citations and safely abstained on an irrelevant query. No network or provider calls. |
+| Offline pinned MiniLM evaluator | Passed. Hybrid P@3 0.3333, R@3 1.0, MRR 0.9444, nDCG@3 0.9590; retrieval metrics match the recorded fixture results. |
+| Offline pinned E5-small evaluator at threshold 0.5 | Passed. Hybrid P@3/R@3/MRR/nDCG@3 were 0.3333/1.0/1.0/1.0; all three irrelevant cases abstained, matching recorded results. |
+| Git whitespace checks | Passed: `git diff --check` and `git diff --cached --check`. |
+
+The document identity fix does not change prior benchmark retrieval results on the existing fixture: all nine documents share one source and have unique document IDs, and the compatibility tie-break retains their previous order. Both local pinned-model evaluators confirmed the recorded quality metrics, so the historical load/latency benchmark table was reused. Current and peak RSS now have separate evaluator fields; the old standalone benchmark measurements remain the measured outputs of their original process runs. The test environment had no Windows host, so the native Windows API path and platform-specific units still need execution on Windows. No backend, frontend, shared contract, dependency manifest, or model snapshot was modified. No commit, push, or merge was made.
+
+### Sprint 5B regression-test follow-up · 2026-12-23
+
+Reviewed the copied `ai-service/tests/test_evaluate_rag.py`. Its tests verify that importing the optional POSIX `resource` module can fail without preventing portable evaluator use; unavailable current and peak RSS values are emitted as `null` with `unavailable` statuses; and current RSS and peak RSS are reported in distinct fields with `available` statuses when measurements succeed. The existing evaluator and source corrections from `72ed355` remain present at `HEAD` (`79bea4d`); no source correction was duplicated or changed.
+
+| Verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider` from `ai-service/` | **595 passed** in 8.40 s. |
+| Focused RAG/semantic/evaluator regression tests: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py tests/test_semantic_retrieval.py tests/test_evaluate_rag.py` from `ai-service/` | **31 passed** in 1.17 s. |
+| Shared contract suite: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Ruff: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` from `ai-service/` | Passed. |
+| Ruff formatting: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff format --check app/medical_knowledge.py evaluate_rag.py tests/test_medical_knowledge.py tests/test_evaluate_rag.py` from `ai-service/` | **4 files already formatted**. |
+| Git whitespace: `git diff --check` and `git diff --cached --check` from repository root | Passed with no diagnostics. |
+
+The focused result includes the copied evaluator tests. The regression follow-up changed this build log only; the copied test remains untracked in the worktree, and no commit, push, merge, or other worktree change was made.

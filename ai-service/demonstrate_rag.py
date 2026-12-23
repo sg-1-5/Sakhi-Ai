@@ -3,7 +3,6 @@
 import asyncio
 
 from app.medical_knowledge import (
-    DeterministicHashEmbedding,
     InMemoryKnowledgeIndex,
     ingest_document,
 )
@@ -18,7 +17,7 @@ def main() -> None:
         for document in documents
         for chunk in ingest_document(document, approvals)
     )
-    index = InMemoryKnowledgeIndex(chunks, DeterministicHashEmbedding())
+    index = InMemoryKnowledgeIndex(chunks, None)
     registry = synthetic_rag_registry(index)
     tool = registry.get("medical_knowledge_search")
     assert tool is not None

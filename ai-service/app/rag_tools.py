@@ -18,12 +18,21 @@ class RAGEvidence(ToolModel):
     evidence_context: Annotated[str, Field(max_length=5000)]
 
 
-def synthetic_rag_registry(index: InMemoryKnowledgeIndex) -> ToolRegistry:
+def synthetic_rag_registry(
+    index: InMemoryKnowledgeIndex,
+    *,
+    retrieval_method: str = "keyword_search",
+    minimum_score: float = 0.15,
+) -> ToolRegistry:
     """No model-selected source or account data; only supplied index is searchable."""
+    if retrieval_method not in {"keyword_search", "vector_search", "hybrid_search"}:
+        raise ValueError("Unknown retrieval method.")
+    if not 0 <= minimum_score <= 1:
+        raise ValueError("Abstention score must be between zero and one.")
 
     async def retrieve(arguments: RAGQuery) -> RAGEvidence:
-        hits = index.keyword_search(arguments.query, top_k=4)
-        if not hits or hits[0].score < 0.15:
+        hits = getattr(index, retrieval_method)(arguments.query, top_k=4)
+        if not hits or hits[0].score < minimum_score:
             hits = ()
         serialized = [
             {

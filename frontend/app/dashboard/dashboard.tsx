@@ -41,110 +41,125 @@ export default function Dashboard() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const pendingKeys = useRef(new Map<string, string>());
-  const authEpoch = useRef(0);
+  const authGeneration = useRef(0);
   const initialRequest = useRef<AbortController | null>(null);
   const historyRequest = useRef<AbortController | null>(null);
+
   const clearSession = useCallback(() => {
-    authEpoch.current++;
+    authGeneration.current++;
     initialRequest.current?.abort();
     historyRequest.current?.abort();
-    setPage(null);
-    setSession(null);
-    setEditor(null);
-    setStartDate(""); setEditStart(""); setEditEnd("");
+    pendingKeys.current.clear();
+    setSession(null); setPage(null); setEditor(null);
+    setStartDate(""); setEditStart(""); setEditEnd(""); setEditTimezone("");
     setFrom(""); setThrough(""); setApplied({ from: "", through: "" });
     setCursors([undefined]); setPageNumber(0);
-    setNotice(""); setError("");
-    pendingKeys.current.clear();
+    setNotice(""); setError(""); setLoadingPage(false); setBusy(false);
     router.replace("/login");
   }, [router]);
 
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const epoch = authEpoch.current;
+    const generation = authGeneration.current;
     initialRequest.current = controller;
     void currentSession(controller.signal).then(async found => {
-      if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
+      if (!active || controller.signal.aborted || generation !== authGeneration.current) return;
+      if (!Number.isFinite(Date.parse(found.expires_at)) || Date.parse(found.expires_at) <= Date.now()) {
+        clearSession();
+        return;
+      }
       setSession(found);
       try {
         const first = await cycleHistory(PAGE_SIZE, undefined, undefined, undefined, controller.signal);
-        if (active && !controller.signal.aborted && epoch === authEpoch.current) setPage(first);
-      }
-      catch (reason) {
-        if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
+        if (active && !controller.signal.aborted && generation === authGeneration.current) setPage(first);
+      } catch (reason) {
+        if (!active || controller.signal.aborted || generation !== authGeneration.current) return;
         if (reason instanceof ApiError && reason.status === 401) clearSession();
         else setError(message(reason));
       }
     }).catch(reason => {
-      if (!active || controller.signal.aborted || epoch !== authEpoch.current) return;
+      if (!active || controller.signal.aborted || generation !== authGeneration.current) return;
       if (reason instanceof ApiError && reason.status === 401) clearSession();
       else setError(message(reason));
     })
       .finally(() => {
         if (initialRequest.current === controller) initialRequest.current = null;
-        if (active && epoch === authEpoch.current) setChecking(false);
+        if (active && generation === authGeneration.current) setChecking(false);
       });
     return () => { active = false; controller.abort(); };
   }, [clearSession]);
 
   useEffect(() => {
     if (!session) return;
-    const remaining = Date.parse(session.expires_at) - Date.now();
-    const delay = Number.isFinite(remaining) ? Math.max(0, Math.min(remaining, 2_147_483_647)) : 0;
-    const timeout = window.setTimeout(clearSession, delay);
-    return () => window.clearTimeout(timeout);
+    const expiresAt = Date.parse(session.expires_at);
+    const checkExpiry = () => {
+      if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) clearSession();
+    };
+    const remaining = Number.isFinite(expiresAt) ? expiresAt - Date.now() : 0;
+    const timeout = window.setTimeout(checkExpiry, Math.max(0, Math.min(remaining, 2_147_483_647)));
+    const interval = window.setInterval(checkExpiry, 1000);
+    const onVisibility = () => { if (document.visibilityState === "visible") checkExpiry(); };
+    window.addEventListener("focus", checkExpiry);
+    window.addEventListener("pageshow", checkExpiry);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timeout); window.clearInterval(interval);
+      window.removeEventListener("focus", checkExpiry);
+      window.removeEventListener("pageshow", checkExpiry);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [session, clearSession]);
 
   async function loadPage(cursor?: string, bounds = applied): Promise<boolean> {
     historyRequest.current?.abort();
     const controller = new AbortController();
-    const epoch = authEpoch.current;
+    const generation = authGeneration.current;
     historyRequest.current = controller;
     setLoadingPage(true); setError("");
     try {
       const loaded = await cycleHistory(PAGE_SIZE, cursor, bounds.from, bounds.through, controller.signal);
-      if (controller.signal.aborted || epoch !== authEpoch.current) return false;
+      if (controller.signal.aborted || generation !== authGeneration.current) return false;
       setPage(loaded);
       return true;
     }
     catch (reason) {
-      if (controller.signal.aborted || epoch !== authEpoch.current) return false;
+      if (controller.signal.aborted || generation !== authGeneration.current) return false;
       if (reason instanceof ApiError && reason.status === 401) { clearSession(); return false; }
       setError(message(reason));
       return false;
     } finally {
       if (historyRequest.current === controller) historyRequest.current = null;
-      if (epoch === authEpoch.current) setLoadingPage(false);
+      if (generation === authGeneration.current) setLoadingPage(false);
     }
   }
 
   async function refresh() {
-    const epoch = authEpoch.current;
+    const generation = authGeneration.current;
     setCursors([undefined]); setPageNumber(0); setEditor(null);
     await loadPage(undefined);
-    if (epoch === authEpoch.current) setHistoryVersion(previous => previous + 1);
+    if (generation === authGeneration.current) setHistoryVersion(previous => previous + 1);
   }
 
   async function mutate(identity: string, action: (key: string) => Promise<unknown>, success: string): Promise<boolean> {
     if (!session) return false;
-    const epoch = authEpoch.current;
+    const generation = authGeneration.current;
     setBusy(true); setError(""); setNotice("");
     const key = pendingKeys.current.get(identity) ?? crypto.randomUUID();
     pendingKeys.current.set(identity, key);
     try {
       await action(key);
-      if (epoch !== authEpoch.current) return false;
+      if (generation !== authGeneration.current) return false;
       pendingKeys.current.delete(identity);
       setNotice(success);
       await refresh();
-      return epoch === authEpoch.current;
+      return generation === authGeneration.current;
     } catch (reason) {
-      if (epoch !== authEpoch.current) return false;
+      if (generation !== authGeneration.current) return false;
       if (reason instanceof ApiError && reason.status === 401) { clearSession(); return false; }
       setError(message(reason));
       return false;
-    } finally { setBusy(false); }
+    } finally { if (generation === authGeneration.current) setBusy(false); }
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -178,10 +193,11 @@ export default function Dashboard() {
 
   async function signOut() {
     if (!session) return;
+    const generation = authGeneration.current;
     setBusy(true); setError("");
     try { await logout(session.csrf_token); clearSession(); }
-    catch (reason) { setError(message(reason)); }
-    finally { setBusy(false); }
+    catch (reason) { if (generation === authGeneration.current) setError(message(reason)); }
+    finally { if (generation === authGeneration.current) setBusy(false); }
   }
 
   async function filter(event: FormEvent<HTMLFormElement>) {

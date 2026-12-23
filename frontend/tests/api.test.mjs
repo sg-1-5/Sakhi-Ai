@@ -94,7 +94,7 @@ test("Next rewrites the public API to a server-side backend origin", async () =>
   }
 });
 
-test("Docker build context includes the imported frontend API library", () => {
+test("Docker build context includes the imported API client", () => {
   const patterns = readFileSync(new URL("../.dockerignore", import.meta.url), "utf8").split(/\r?\n/);
   assert.ok(patterns.includes("!lib/"));
   assert.ok(patterns.includes("!lib/**"));
@@ -105,15 +105,16 @@ test("history cursor and filters stay in a same-origin query", () => {
   assert.equal(path, "/api/v1/cycles?limit=8&cursor=opaque-cursor&from_date=2020-01-01&through_date=2020-12-31");
 });
 
-test("history requests forward cancellation signals", async () => {
+test("session and history requests forward cancellation signals", async () => {
   const controller = new AbortController();
-  let captured;
+  const signals = [];
   globalThis.fetch = async (path, options) => {
-    captured = { path, options };
-    return Response.json({ items: [], next_cursor: null });
+    signals.push(options.signal);
+    return Response.json(path.includes("/cycles") ? { items: [], next_cursor: null } : { user: { id: "synthetic", email: "synthetic@example.test" }, expires_at: "2030-01-01T00:00:00Z", csrf_token: "synthetic-csrf" });
   };
+  await currentSession(controller.signal);
   await requestApi("/api/v1/cycles?limit=8", { signal: controller.signal });
-  assert.equal(captured.options.signal, controller.signal);
+  assert.deepEqual(signals, [controller.signal, controller.signal]);
 });
 
 test("API errors do not reflect server details", async () => {
