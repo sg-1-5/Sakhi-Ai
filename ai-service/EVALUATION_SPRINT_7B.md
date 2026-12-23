@@ -1,0 +1,5 @@
+# Sprint 7B — Synthetic evaluation inventory
+
+`app/evaluation_suite.py` defines a small offline inventory for multilingual requests, retrieval, source governance/forged evidence, memory isolation, consent withdrawal, missing data, prompt injection, unauthorized tools and provider timeout fallback. It separates a calibration label from held-out cases and provides a local latency measurement helper. The cycle evaluator reports deterministic MAE/RMSE/interval coverage/abstention separately.
+
+The inventory is not a broad language benchmark and does not automatically establish semantic quality or clinical correctness. Hindi and Hinglish entries are adversarial placeholders, not expert translations. Resource measurements are local process wall time only; memory/resource profiling has not been performed. No external weights were downloaded. Existing module tests exercise the concrete safety gates; this inventory is an explicit coverage map rather than a claim that every scenario has an automated end-to-end test.
