@@ -13,7 +13,9 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from datetime import date
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Protocol
@@ -55,6 +57,285 @@ class ClinicalReviewStatus(StrEnum):
     IN_REVIEW = "in_review"
     APPROVED = "approved"
     REJECTED = "rejected"
+
+
+class DocumentState(StrEnum):
+    CANDIDATE = "candidate"
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    WITHDRAWN = "withdrawn"
+    SUPERSEDED = "superseded"
+
+
+class GovernedDocument(KnowledgeModel):
+    """Metadata and content record; approval is exact-version and exact-hash bound."""
+
+    source_id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,95}$")
+    document_id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,95}$")
+    publisher: str = Field(min_length=1, max_length=160)
+    source_url: str = Field(min_length=8, max_length=2048)
+    title: str = Field(min_length=1, max_length=300)
+    topic: str = Field(min_length=1, max_length=100)
+    language: str = Field(pattern=r"^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?$")
+    version: str = Field(min_length=1, max_length=100)
+    content: str = Field(min_length=1, max_length=200_000)
+    published_on: date | None = None
+    retrieved_on: date
+    license_status: LicenseStatus
+    license_evidence: str | None = Field(default=None, max_length=1000)
+    reuse_permission: str | None = Field(default=None, max_length=1000)
+    attribution_requirements: str | None = Field(default=None, max_length=1000)
+    translation_requirements: str | None = Field(default=None, max_length=1000)
+    clinical_review_status: ClinicalReviewStatus = ClinicalReviewStatus.NOT_REVIEWED
+    clinical_reviewer_provenance: str | None = Field(default=None, max_length=1000)
+    clinical_review_scope: str | None = Field(default=None, max_length=500)
+    approval_expires_at: datetime | None = None
+    re_review_on: date | None = None
+    state: DocumentState = DocumentState.CANDIDATE
+    superseded_by_version: str | None = Field(default=None, max_length=100)
+
+    @field_validator("source_url")
+    @classmethod
+    def safe_source_url(cls, value: str) -> str:
+        parsed = urlparse(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("A credential-free HTTPS source URL is required.")
+        return value
+
+    @model_validator(mode="after")
+    def approval_evidence(self) -> GovernedDocument:
+        if (
+            self.approval_expires_at is not None
+            and self.approval_expires_at.tzinfo is None
+        ):
+            raise ValueError("Approval expiry must include a timezone.")
+        if self.state == DocumentState.APPROVED and self.license_status not in (
+            LicenseStatus.VERIFIED_REUSE,
+            LicenseStatus.PUBLIC_DOMAIN,
+        ):
+            raise ValueError(
+                "Approved documents require a separately evidenced reuse grant."
+            )
+        if (
+            self.state == DocumentState.APPROVED
+            and self.clinical_review_status != ClinicalReviewStatus.APPROVED
+        ):
+            raise ValueError(
+                "Approved documents require qualified clinical review provenance."
+            )
+        if self.state == DocumentState.APPROVED and (
+            not self.license_evidence
+            or not self.clinical_reviewer_provenance
+            or not self.clinical_review_scope
+            or self.approval_expires_at is None
+        ):
+            raise ValueError("Approval evidence, review scope and expiry are required.")
+        return self
+
+    @property
+    def normalized_content_sha256(self) -> str:
+        return hashlib.sha256(normalize_text(self.content).encode("utf-8")).hexdigest()
+
+
+class MedicalSourceRegistry:
+    """In-memory lifecycle authority. Production persistence remains out of scope."""
+
+    def __init__(self, documents: tuple[GovernedDocument, ...] = (), *, clock=None):
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._documents: dict[tuple[str, str, str], tuple[GovernedDocument, str]] = {}
+        for document in documents:
+            self.register(document)
+
+    def register(self, document: GovernedDocument) -> None:
+        item = GovernedDocument.model_validate(document)
+        key = (item.source_id, item.document_id, item.version)
+        if key in self._documents:
+            raise ValueError("A source-qualified version is immutable once registered.")
+        self._documents[key] = (item, item.normalized_content_sha256)
+
+    def replace_version(
+        self, document: GovernedDocument, *, prior_version: str
+    ) -> None:
+        """Register a distinct reviewed version and retire the previous version."""
+        if document.version == prior_version:
+            raise ValueError("Replacement must use a new document version.")
+        prior_key = (document.source_id, document.document_id, prior_version)
+        if prior_key not in self._documents:
+            raise KeyError("Prior source-qualified version is not registered.")
+        replacement_key = (document.source_id, document.document_id, document.version)
+        if replacement_key in self._documents:
+            raise ValueError("Replacement version is already registered.")
+        self.register(document)
+        self.supersede(
+            document.source_id, document.document_id, prior_version, document.version
+        )
+
+    def state(
+        self, source_id: str, document_id: str, version: str
+    ) -> DocumentState | None:
+        entry = self._documents.get((source_id, document_id, version))
+        if entry is None:
+            return None
+        item, approved_hash = entry
+        if (
+            item.state == DocumentState.APPROVED
+            and item.normalized_content_sha256 != approved_hash
+        ):
+            return DocumentState.REJECTED
+        if (
+            item.state == DocumentState.APPROVED
+            and item.approval_expires_at <= self._clock()
+        ):
+            return DocumentState.EXPIRED
+        return item.state
+
+    def eligible_chunk(self, chunk: DocumentChunk) -> bool:
+        key = (chunk.source_id, chunk.document_id, chunk.version)
+        entry = self._documents.get(key)
+        if not entry or self.state(*key) != DocumentState.APPROVED:
+            return False
+        document, approved_hash = entry
+        return _chunk_matches_document(
+            chunk,
+            source_id=document.source_id,
+            document_id=document.document_id,
+            version=document.version,
+            source_url=document.source_url,
+            publisher=document.publisher,
+            language=document.language,
+            license_status=document.license_status,
+            clinical_review=document.clinical_review_status,
+            clinical_review_evidence=document.clinical_reviewer_provenance,
+            clinical_reviewer_role=None,
+            topic=document.topic,
+            normalized_content=normalize_text(document.content),
+            normalized_content_sha256=approved_hash,
+        )
+
+    def withdraw(self, source_id: str, document_id: str, version: str) -> None:
+        key = (source_id, document_id, version)
+        if key not in self._documents:
+            raise KeyError("Unknown source-qualified document version.")
+        item, digest = self._documents[key]
+        self._documents[key] = (
+            item.model_copy(update={"state": DocumentState.WITHDRAWN}),
+            digest,
+        )
+
+    def supersede(
+        self, source_id: str, document_id: str, version: str, replacement: str
+    ) -> None:
+        key = (source_id, document_id, version)
+        if (
+            key not in self._documents
+            or (source_id, document_id, replacement) not in self._documents
+        ):
+            raise KeyError(
+                "Both source-qualified document versions must be registered."
+            )
+        item, digest = self._documents[key]
+        self._documents[key] = (
+            item.model_copy(
+                update={
+                    "state": DocumentState.SUPERSEDED,
+                    "superseded_by_version": replacement,
+                }
+            ),
+            digest,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateSource:
+    source_id: str
+    publisher: str
+    url: str
+    topics: tuple[str, ...]
+    reuse_status: str = "unverified; item-level terms and permission must be checked"
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateCatalogEntry:
+    publisher: str
+    url: str
+    topics: tuple[str, ...]
+    reuse_status: str
+
+
+METADATA_CANDIDATE_CATALOG = (
+    CandidateCatalogEntry(
+        "WHO",
+        "https://www.who.int/news-room/fact-sheets/detail/menstrual-health",
+        ("menstrual health education", "menstrual hygiene"),
+        "unverified; WHO item-level licensing applies",
+    ),
+    CandidateCatalogEntry(
+        "NHS",
+        "https://www.nhs.uk/conditions/periods/period-problems/",
+        (
+            "menstrual health education",
+            "cycle tracking and variability",
+            "cramps and discomfort",
+            "when professional medical assistance may be appropriate",
+        ),
+        "URL verified; item-level reuse terms unverified",
+    ),
+    CandidateCatalogEntry(
+        "MedlinePlus / NIH NLM",
+        "https://medlineplus.gov/about/using/usingcontent/",
+        (
+            "menstrual health education",
+            "bleeding and leakage",
+            "commonly reported symptoms",
+        ),
+        "policy verified: health-topic summaries are public domain; third-party media may not be; attribution required; verify each item",
+    ),
+    CandidateCatalogEntry(
+        "NIH NICHD",
+        "https://www.nichd.nih.gov/health/topics/menstruation",
+        (
+            "cycle tracking and variability",
+            "bleeding and leakage",
+            "cramps and discomfort",
+        ),
+        "unverified; government-work status and third-party items vary",
+    ),
+    CandidateCatalogEntry(
+        "ACOG",
+        "https://www.acog.org/womens-health",
+        (
+            "cramps and discomfort",
+            "commonly reported symptoms",
+            "when professional medical assistance may be appropriate",
+        ),
+        "permission required unless specific reuse rights are documented",
+    ),
+    CandidateCatalogEntry(
+        "National Health Mission, India",
+        "https://nhm.gov.in/images/pdf/guidelines/nrhm-guidelines/family-planning/index1.php?lang=1&level=3&lid=391&sublinkid=1021",
+        ("menstrual hygiene", "menstrual health education"),
+        "MHS page verified; linked item-level copyright and reuse terms unverified",
+    ),
+    CandidateCatalogEntry(
+        "National Health Mission, India",
+        "https://nhm.gov.in/immages/pdf/guidelines/nrhm-guidelines/family-planning/index1.php?lang=1&level=3&lid=859&sublinkid=1531",
+        ("menstrual hygiene", "menstrual health education"),
+        "2024 school-going girls policy page verified; linked item-level reuse terms unverified",
+    ),
+    CandidateCatalogEntry(
+        "Ministry of Health and Family Welfare, India",
+        "https://mohfw.gov.in/",
+        ("menstrual hygiene", "menstrual health education"),
+        "unverified; identify and check each specific resource",
+    ),
+)
 
 
 class ReferenceDocument(KnowledgeModel):
@@ -122,6 +403,7 @@ class DocumentChunk(KnowledgeModel):
     start_offset: int = Field(ge=0)
     end_offset: int = Field(gt=0)
     content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    document_hash: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     text: str = Field(min_length=1, max_length=2400)
 
     @model_validator(mode="after")
@@ -129,6 +411,56 @@ class DocumentChunk(KnowledgeModel):
         if self.end_offset <= self.start_offset:
             raise ValueError("Chunk offsets must be increasing.")
         return self
+
+
+def _chunk_matches_document(
+    chunk: DocumentChunk,
+    *,
+    source_id: str,
+    document_id: str,
+    version: str,
+    source_url: str,
+    publisher: str,
+    language: str,
+    license_status: LicenseStatus,
+    clinical_review: ClinicalReviewStatus,
+    clinical_review_evidence: str | None,
+    clinical_reviewer_role: str | None,
+    topic: str | None,
+    normalized_content: str,
+    normalized_content_sha256: str,
+) -> bool:
+    """Verify registry-owned normalized body, offsets, hashes, and stable identity."""
+    if (
+        chunk.source_id != source_id
+        or chunk.document_id != document_id
+        or chunk.version != version
+        or chunk.source_url != source_url
+        or chunk.publisher != publisher
+        or chunk.language != language
+        or chunk.license_status != license_status
+        or chunk.clinical_review != clinical_review
+        or chunk.clinical_review_evidence != clinical_review_evidence
+        or chunk.clinical_reviewer_role != clinical_reviewer_role
+        or (topic in Topic._value2member_map_ and chunk.topic.value != topic)
+        or chunk.document_hash != normalized_content_sha256
+        or chunk.start_offset < 0
+        or chunk.end_offset > len(normalized_content)
+        or chunk.end_offset <= chunk.start_offset
+        or normalized_content[chunk.start_offset : chunk.end_offset] != chunk.text
+    ):
+        return False
+    content_hash = hashlib.sha256(chunk.text.encode("utf-8")).hexdigest()
+    if chunk.content_hash != content_hash:
+        return False
+    expected_id = hashlib.sha256(
+        f"{source_id}:{document_id}:{version}:{content_hash}".encode()
+    ).hexdigest()[:32]
+    return chunk.chunk_id == expected_id
+
+
+class ChunkEligibility(Protocol):
+    def eligible_chunk(self, chunk: DocumentChunk) -> bool: ...
 
 
 class ApprovedDocument(KnowledgeModel):
@@ -181,6 +513,9 @@ class SourceApprovalRegistry:
         if len(entries) != len(sources):
             raise ValueError("Duplicate source approval entry.")
         self._sources = MappingProxyType(entries)
+        # Populated only after exact content has matched the approved digest and
+        # all approved metadata. This is the trusted body used for chunk checks.
+        self._trusted_documents: dict[tuple[str, str, str], ReferenceDocument] = {}
 
     def approve(self, document: ReferenceDocument) -> bool:
         if document.clinical_review == ClinicalReviewStatus.REJECTED:
@@ -199,7 +534,7 @@ class SourceApprovalRegistry:
                 and item.version == document.version
             )
         )
-        return bool(
+        is_approved = bool(
             source
             and len(approved) == 1
             and approved[0].source_url == document.source_url
@@ -231,6 +566,47 @@ class SourceApprovalRegistry:
             )
             and document.license_status
             in (LicenseStatus.VERIFIED_REUSE, LicenseStatus.PUBLIC_DOMAIN)
+        )
+        if is_approved:
+            self._trusted_documents[
+                (document.source_id, document.document_id, document.version)
+            ] = document
+        return is_approved
+
+    def eligible_chunk(self, chunk: DocumentChunk) -> bool:
+        """Check every chunk field against the exact approved document body."""
+        source = self._sources.get(chunk.source_id)
+        document = self._trusted_documents.get(
+            (chunk.source_id, chunk.document_id, chunk.version)
+        )
+        if source is None or document is None:
+            return False
+        approved = tuple(
+            item
+            for item in source.approved_documents
+            if item.document_id == chunk.document_id and item.version == chunk.version
+        )
+        return bool(
+            len(approved) == 1
+            and _chunk_matches_document(
+                chunk,
+                source_id=document.source_id,
+                document_id=document.document_id,
+                version=document.version,
+                source_url=document.source_url,
+                publisher=document.publisher,
+                language=document.language,
+                license_status=document.license_status,
+                clinical_review=document.clinical_review,
+                clinical_review_evidence=document.clinical_review_evidence,
+                clinical_reviewer_role=document.clinical_reviewer_role,
+                topic=None,
+                normalized_content=normalize_text(document.content),
+                normalized_content_sha256=approved[0].normalized_content_sha256,
+            )
+            and chunk.topic in approved[0].topics
+            and chunk.license_status == source.license_status
+            and chunk.source_url in source.allowed_urls
         )
 
 
@@ -302,6 +678,9 @@ def ingest_document(
                     start_offset=actual_start,
                     end_offset=actual_start + len(piece),
                     content_hash=digest,
+                    document_hash=hashlib.sha256(
+                        normalized.encode("utf-8")
+                    ).hexdigest(),
                     text=piece,
                 )
             )
@@ -429,7 +808,11 @@ class RetrievalHit(KnowledgeModel):
 
 class InMemoryKnowledgeIndex:
     def __init__(
-        self, chunks: tuple[DocumentChunk, ...], embedder: EmbeddingProvider | None
+        self,
+        chunks: tuple[DocumentChunk, ...],
+        embedder: EmbeddingProvider | None,
+        *,
+        eligibility: Callable[[DocumentChunk], bool] | None = None,
     ) -> None:
         by_id = {
             chunk.chunk_id: DocumentChunk.model_validate(chunk) for chunk in chunks
@@ -437,7 +820,13 @@ class InMemoryKnowledgeIndex:
         if len(by_id) != len(chunks):
             raise ValueError("Duplicate chunks cannot enter the index.")
         self._chunks = tuple(by_id.values())
+        self._by_id = by_id
         self._embedder = embedder
+        self._eligibility = eligibility or (lambda _chunk: True)
+        if eligibility is not None and any(
+            not eligibility(chunk) for chunk in self._chunks
+        ):
+            raise ValueError("Ineligible or forged chunks cannot enter the index.")
         vectors = (
             ()
             if embedder is None
@@ -463,6 +852,10 @@ class InMemoryKnowledgeIndex:
         if len(dims) > 1 or any(not 1 <= size <= 65_536 for size in dims):
             raise ValueError("Embedding dimensions must be consistent.")
 
+    def get_chunk(self, chunk_id: str) -> DocumentChunk | None:
+        chunk = self._by_id.get(chunk_id)
+        return chunk if chunk is not None and self._eligibility(chunk) else None
+
     def vector_search(self, query: str, *, top_k: int = 3) -> tuple[RetrievalHit, ...]:
         if not 1 <= top_k <= 10:
             raise ValueError("top_k must be between 1 and 10.")
@@ -479,7 +872,7 @@ class InMemoryKnowledgeIndex:
         hits = [
             RetrievalHit(chunk=chunk, score=score)
             for score, chunk in ranked
-            if score > 0
+            if self._eligibility(chunk) and score > 0
         ]
         return _deduplicate_documents(hits, limit=top_k)
 
@@ -489,6 +882,8 @@ class InMemoryKnowledgeIndex:
         query_terms = Counter(_terms(query))
         scored: list[tuple[float, DocumentChunk]] = []
         for chunk in self._chunks:
+            if not self._eligibility(chunk):
+                continue
             content_terms = Counter(_terms(chunk.text))
             overlap = sum(
                 min(count, content_terms[token]) for token, count in query_terms.items()
@@ -527,7 +922,7 @@ class InMemoryKnowledgeIndex:
 
 
 def assemble_context_with_hits(
-    hits: tuple[RetrievalHit, ...], *, max_chars: int = 5000
+    hits: tuple[RetrievalHit, ...], *, max_chars: int = 5000, eligibility=None
 ) -> tuple[str, tuple[RetrievalHit, ...]]:
     if not 128 <= max_chars <= 12000:
         raise ValueError("Context budget is out of bounds.")
@@ -535,6 +930,8 @@ def assemble_context_with_hits(
     included: list[RetrievalHit] = []
     size = 0
     for hit in hits[:10]:
+        if eligibility is not None and not eligibility(hit.chunk):
+            continue
         c = hit.chunk
         # Metadata is opaque encoded data and remains untrusted evidence.
         publisher = base64.urlsafe_b64encode(c.publisher.encode()).decode()
@@ -553,8 +950,12 @@ def assemble_context_with_hits(
     return "\n".join(blocks), tuple(included)
 
 
-def assemble_context(hits: tuple[RetrievalHit, ...], *, max_chars: int = 5000) -> str:
-    return assemble_context_with_hits(hits, max_chars=max_chars)[0]
+def assemble_context(
+    hits: tuple[RetrievalHit, ...], *, max_chars: int = 5000, eligibility=None
+) -> str:
+    return assemble_context_with_hits(
+        hits, max_chars=max_chars, eligibility=eligibility
+    )[0]
 
 
 class Citation(KnowledgeModel):
@@ -576,10 +977,14 @@ def validate_grounded_answer(
     hits: tuple[RetrievalHit, ...],
     *,
     minimum_score: float = 0.08,
+    eligibility=None,
 ) -> GroundedAnswer:
     answer = GroundedAnswer.model_validate(answer)
     eligible = {
-        hit.chunk.chunk_id: hit.chunk.text for hit in hits if hit.score >= minimum_score
+        hit.chunk.chunk_id: hit.chunk.text
+        for hit in hits
+        if hit.score >= minimum_score
+        and (eligibility is None or eligibility(hit.chunk))
     }
     if answer.abstained:
         return GroundedAnswer(answer=ABSTENTION_RESPONSE, abstained=True, citations=())
@@ -603,9 +1008,15 @@ async def generate_grounded_answer(
     session: InferenceSession,
     *,
     minimum_score: float = 0.08,
+    eligibility=None,
 ) -> GroundedAnswer:
     """Generate strict JSON through the shared inference ledger; fail closed."""
-    eligible = tuple(hit for hit in hits if hit.score >= minimum_score)
+    eligible = tuple(
+        hit
+        for hit in hits
+        if hit.score >= minimum_score
+        and (eligibility is None or eligibility(hit.chunk))
+    )
     if not eligible:
         return GroundedAnswer(
             answer=ABSTENTION_RESPONSE,
@@ -621,14 +1032,25 @@ async def generate_grounded_answer(
         "in the separate user data payload. This offline experiment must not give "
         "medical advice.\n" + json.dumps(schema, separators=(",", ":"))
     )
-    context, supplied = assemble_context_with_hits(eligible)
+    context, supplied = assemble_context_with_hits(eligible, eligibility=eligibility)
     if not supplied:
         return GroundedAnswer(answer=ABSTENTION_RESPONSE, abstained=True, citations=())
     content = json.dumps({"query": query, "evidence": context}, separators=(",", ":"))
     try:
-        result = await session.dispatch(prepare_json(system, content, schema))
+        call = prepare_json(system, content, schema)
+        # Provider preparation may take time or invoke application hooks. Recheck
+        # the governance authority immediately before the shared dispatch boundary.
+        if eligibility is not None and any(
+            not eligibility(hit.chunk) for hit in supplied
+        ):
+            return GroundedAnswer(
+                answer=ABSTENTION_RESPONSE, abstained=True, citations=()
+            )
+        result = await session.dispatch(call)
         answer = GroundedAnswer.model_validate_json(result.text)
-        return validate_grounded_answer(answer, supplied, minimum_score=minimum_score)
+        return validate_grounded_answer(
+            answer, supplied, minimum_score=minimum_score, eligibility=eligibility
+        )
     except (
         BudgetExhausted,
         InferenceFailed,

@@ -1572,3 +1572,77 @@ Reviewed the copied `ai-service/tests/test_evaluate_rag.py`. Its tests verify th
 | Git whitespace: `git diff --check` and `git diff --cached --check` from repository root | Passed with no diagnostics. |
 
 The focused result includes the copied evaluator tests. The regression follow-up changed this build log only; the copied test remains untracked in the worktree, and no commit, push, merge, or other worktree change was made.
+
+### Sprint 5C medical knowledge governance · 2026-12-23
+
+Implemented typed source/document lifecycle metadata and an in-memory registry with candidate, pending, approved, rejected, expired, withdrawn and superseded states. Exact source-qualified identity, version, normalized content hash, URL and publisher bind index eligibility. Separate reuse evidence and clinical review provenance/scope are required to represent an approved item; approval expiry is checked against an injectable UTC clock. Search filters eligibility dynamically, while RAG context assembly and grounded citation validation accept a second eligibility check. Withdrawal makes stale in-memory chunks unavailable immediately. No persistent vector index was added.
+
+Added metadata-only WHO, NHS, MedlinePlus/NLM, NIH/NICHD, ACOG, NHM and Indian government candidates across education, cycle variability, hygiene, bleeding/leakage, cramps, commonly reported symptoms and professional-care topics. URLs checked on 2026-12-23 include WHO's fact sheet and copyright policy, NHS period problems, MedlinePlus reuse policy, NICHD menstruation, and NHM's Menstrual Hygiene Scheme. MedlinePlus identifies public-domain health-topic summaries while requiring attribution and warns of third-party material. WHO licensing is item-specific and credited material can require permission. Other item-level reuse rights are unverified. No medical article was scraped or ingested, and no source/clinical approval was fabricated. See `ai-service/MEDICAL_KNOWLEDGE_SPRINT_5C.md`.
+
+### Sprint 5C focused acceptance review · 2026-12-23
+
+Re-reviewed source-qualified exact-version/hash checks, independent reuse and clinical review gates, URL/publisher validation, expiry and withdrawal, supersession, in-memory stale-hit filtering, context assembly and final citation validation. Added in-flight withdrawal and expiry tests: eligibility is checked after context construction and immediately before shared inference dispatch; provider-time revocation/expiry makes the final citation check abstain. A revocation during an already dispatched provider request cannot recall evidence already supplied to that call. RAG tool construction now requires a source registry; serialization uses surviving context hits, and final rendering rechecks lifecycle eligibility plus exact indexed chunk ID, text, publisher, URL and version. Fabricated or mutated citation payloads fail to the application abstention. Existing tests continue to cover malicious instruction text, source metadata encoding, fabricated/non-retrieved citations, urgent-first routing, disabled-tool authorization, shared inference budgets, and fallback.
+
+The earlier 0.6667 held-out irrelevant abstention result was reproduced at evaluation threshold 0.30. The deterministic case “quantum orbit telescope” returned unrelated English labels with scores 0.4918, 0.4839 and 0.4762; this is an RRF normalization floor for one-list hits, not a probability. At the same threshold, MiniLM and E5 returned candidates for all three old held-out irrelevant queries (0.0 abstention accuracy). The evaluation threshold grid was expanded using calibration only (0 through 1, steps of 0.05); all three evaluators selected 0.95. A newly authored prospective set was then evaluated without using it for selection. Runtime tool threshold remains 0.15; it was not tuned. The prospective set has only 9 queries, so it is a regression probe, not a reliable operating point.
+
+Pinned snapshots were found outside the repo at `/tmp/sakhi-5b-semantic-models/{multilingual-e5-small/614241f622f53c4eeff9890bdc4f31cfecc418b3,paraphrase-multilingual-MiniLM-L12-v2/e8f8c211226b894fcb81acc59f3b34ba3efd5f42}`. They were reused with the existing `/tmp/sakhi-5b-semantic-venv` and Sentence Transformers 6.3.0. No dependency was installed or model downloaded. The deterministic row is the same hash embedding control. Each split has 6 relevant and 3 irrelevant queries; P@3 includes empty slots; citations use the actual exact-span validator. Mean latency is a local single-process sample. Memory was not measured. No results indicate medical correctness or clinical safety.
+
+| Model / split | P@3 | R@3 | MRR | nDCG@3 | Relevant abstention | Irrelevant abstention accuracy | Citation provenance | Mean latency ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deterministic calibration | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 1.1434 |
+| Deterministic old held-out @0.95 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 1.2704 |
+| Deterministic old held-out @0.30 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 0.6667 | 1.0000 | 1.1297 |
+| Deterministic prospective | 0.2778 | 0.8333 | 0.8333 | 0.8333 | 0.1667 | 1.0000 | 0.8333 | 1.1268 |
+| MiniLM calibration | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 19.8194 |
+| MiniLM old held-out @0.95 | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 1.0000 | 1.0000 | 19.9748 |
+| MiniLM old held-out @0.30 | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 0.0000 | 1.0000 | 20.3269 |
+| MiniLM prospective | 0.2778 | 0.8333 | 0.7500 | 0.7718 | 0.1667 | 1.0000 | 0.8333 | 20.7593 |
+| E5 calibration | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 20.7720 |
+| E5 old held-out @0.95 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 20.6161 |
+| E5 old held-out @0.30 | 0.3333 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 0.0000 | 1.0000 | 21.2961 |
+| E5 prospective | 0.2778 | 0.8333 | 0.8333 | 0.8333 | 0.1667 | 1.0000 | 0.8333 | 21.0495 |
+
+Threshold 0.95 clears the three old irrelevant queries but abstains on one of six prospective relevant queries across all models. Keep retrieval behavior provisional; do not describe threshold performance as generalized. The test provider receives evidence before a race occurring during its in-flight send can be known; final answer validation rejects its now-ineligible citation.
+
+### Verification and remaining limitations
+
+The local environment `/tmp/sakhi-sprint4a-venv` supplied Python 3.12, pytest, Ruff and project runtime dependencies. No dependencies were installed. Optional `sentence-transformers` and model weights were not needed for the deterministic evaluation and were not downloaded. Actual commands and outcomes:
+
+| Command | Result |
+|---|---|
+| Focused governance/RAG/semantic/evaluator pytest | **40 passed** (including in-flight withdrawal/expiry, context revocation, metadata and fabricated citation tests) |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider` | **604 passed** in 5.14 s |
+| Ruff lint: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` | Passed |
+| Ruff formatting: 7 changed Python files | All 7 already formatted |
+| Shared contracts: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` | **4 passed** in 0.028 s |
+| Offline Sprint 5C demo | Passed; approved synthetic hit retrieved; unapproved/expired/withdrawn returned no hits; insufficient evidence abstained |
+| Deterministic, pinned MiniLM and pinned E5 calibration/held-out/prospective evaluations | completed; table above |
+| `/tmp/sakhi-sprint4a-venv/bin/python -m pip check` | No broken requirements found; no dependencies installed |
+| `git diff --check` and `git diff --cached --check` | Passed |
+
+Infrastructure is still a local prototype. Registry persistence and authenticated approver workflow, concurrent update transactions, atomic external-index invalidation, thorough malicious metadata/citation race coverage, full bilingual adversarial evaluation, and clinical entailment review remain future work. Production medical content remains disabled pending item-level licensing/translation evidence and qualified clinical approval. Future pgvector work must include a version/hash eligibility join/filter at candidate retrieval and again before context generation, plus safe replacement and withdrawal invalidation.
+
+### Sprint 5C forged-chunk governance correction · 2026-12-23
+
+Preserved the pre-existing uncommitted `ai-service/app/medical_knowledge.py` work that validates `MedicalSourceRegistry` chunks against normalized approved document text, offsets, document/content hashes and derived identity. Completed the parallel `SourceApprovalRegistry` path: successful exact approval binds the trusted normalized document body for subsequent chunk checks, and chunk eligibility now validates the body slice, offsets, both hashes, derived ID and source metadata against that body. Governed index construction rejects entries that fail its eligibility callback, and direct indexed chunk lookup rechecks current eligibility. Existing retrieval, context and final citation eligibility checks remain in force.
+
+Added synthetic regressions that forge chunk text while recalculating its content hash and chunk ID, and mutate offsets. They cover both registries, index admission, chunk lookup, context assembly and grounded citation validation. No prior safety or semantic retrieval behavior was intentionally changed.
+
+| Check | Actual result |
+|---|---|
+| `python -m compileall -q app tests demonstrate_rag.py` | Passed (Python 3.14.7). |
+| `python -m unittest discover -s ../contracts -v` | **4 passed**. |
+| `git diff --check` | Passed. |
+| Focused forged-chunk tests: `pytest -q -p no:cacheprovider tests/test_medical_knowledge.py -k forged_chunk` | **2 passed**. |
+| Medical knowledge module: `pytest -q -p no:cacheprovider tests/test_medical_knowledge.py` | **24 passed**. |
+| Full AI suite: `pytest -q -p no:cacheprovider` | **Blocked at collection** (exit 2): packages unavailable offline (`langchain_core`, `jsonschema`, `jwt`, `cryptography`). |
+| Shared contracts: `python -m unittest discover -s contracts -v` | **4 passed**. |
+| `demonstrate_rag.py` and `demonstrate_sprint5c.py` | Both passed using invented text only. |
+| Forged-chunk RAG runtime smoke check | Passed: registry rejection, no forged retrieval result, and final renderer abstention for a forged ID/text pair with recomputed hash/ID. |
+| Ruff: `ruff check .` | Passed. |
+| Ruff format on the four changed Python files | Passed; all four are formatted. |
+| Ruff format across `ai-service/` | **Not clean**: two unchanged files would be reformatted, `app/history_adapter.py` and `tests/test_health.py`. |
+| `pip check` in the available local AI test environment | No broken installed requirements found; project-declared dependencies remain incomplete. |
+| `git diff --check` | Passed. |
+
+Approval was granted to install into `/tmp/sakhi-sprint5c-verify`. The Python 3.12.13 venv was created, but pip could not reach the package index because DNS/network access is unavailable. No embedding models or weights were installed or downloaded. An available local Python 3.14 environment supplied pytest and an external Ruff executable for checks that its dependencies supported. The full AI suite and pytest collection of `test_rag_tools.py` remain blocked by missing LangChain and other dependencies; the RAG runtime smoke check passed. No commit, push or merge was made.
