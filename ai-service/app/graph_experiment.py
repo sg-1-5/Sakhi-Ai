@@ -87,6 +87,7 @@ _UNSAFE_OUTPUT = re.compile(
 
 class WorkflowInput(TypedDict):
     content: str
+    context: NotRequired[str]
 
 
 class WorkflowResult(TypedDict):
@@ -234,7 +235,7 @@ class SyntheticChatWorkflow:
         for attempt in range(attempts):
             try:
                 candidate = await self._pipeline.generate(
-                    state["content"], session=session
+                    f"{state.get('context', '')}{state['content']}", session=session
                 )
             except BudgetExhausted:
                 return {"failure": "budget_exhausted"}
@@ -284,11 +285,13 @@ class SyntheticChatWorkflow:
                 loop.time() - started, outcome, avoided=avoided
             )
 
-    async def _run(self, content: str) -> WorkflowResult:
+    async def _run(self, content: str, *, context: str = "") -> WorkflowResult:
         token = _SESSION.set(self._new_session())
         try:
             with tracing_context(enabled=False):
-                return await self._graph.ainvoke({"content": content})
+                return await self._graph.ainvoke(
+                    {"content": content, "context": context}
+                )
         finally:
             _SESSION.reset(token)
 
@@ -326,8 +329,9 @@ class SyntheticChatWorkflow:
             untrusted = render_untrusted_context(context, memories)
             if len(untrusted) + len(message.content) > 4000:
                 untrusted = ""
-            combined = f"{untrusted}{message.content}" if untrusted else message.content
-            result = await self.ainvoke(combined)
+            result = await asyncio.create_task(
+                self._run(message.content, context=untrusted), context=Context()
+            )
             if not await runtime.gate.recheck(lease):
                 raise AuthorizationDenied("Authorization changed before delivery.")
             await runtime.contexts.append(

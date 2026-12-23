@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -102,6 +103,68 @@ def test_reminder_requires_naive_local_time_and_complete_quiet_hours():
         )
     with pytest.raises(ValidationError):
         ReminderRequest.model_validate({**values, "quiet_start": time(22)})
+
+
+@pytest.mark.parametrize(
+    ("due", "quiet_start", "quiet_end", "expected"),
+    [
+        (datetime(2026, 6, 1, 22), time(21), time(23), datetime(2026, 6, 1, 23)),
+        (datetime(2026, 6, 1, 22), time(22), time(7), datetime(2026, 6, 2, 7)),
+        (datetime(2026, 6, 2, 1), time(22), time(7), datetime(2026, 6, 2, 7)),
+        (datetime(2026, 6, 2, 7), time(22), time(7), None),
+        (datetime(2026, 6, 2, 8), time(22), time(7), None),
+    ],
+)
+def test_quiet_hour_deferral_uses_the_next_quiet_end(
+    due, quiet_start, quiet_end, expected
+):
+    request = ReminderRequest(
+        owner_key="synthetic-owner",
+        occurrence_key=f"{due.isoformat()}",
+        kind="follow_up",
+        due_local=due,
+        timezone="Asia/Kolkata",
+        opted_in=True,
+        quiet_start=quiet_start,
+        quiet_end=quiet_end,
+    )
+    plan = plan_reminder(request, now_utc=datetime(2026, 6, 1, tzinfo=UTC))
+    if expected is None:
+        assert plan.status == "scheduled"
+        assert plan.send_at_utc == due.replace(
+            tzinfo=ZoneInfo("Asia/Kolkata")
+        ).astimezone(UTC)
+    else:
+        assert plan.status == "deferred"
+        expected_utc = expected.replace(tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(UTC)
+        assert plan.send_at_utc == expected_utc
+
+
+def test_past_due_is_expired_even_during_quiet_hours_and_consent_blocks_delivery():
+    request = ReminderRequest(
+        owner_key="synthetic-owner",
+        occurrence_key="past",
+        kind="period",
+        due_local=datetime(2026, 6, 1, 22),
+        timezone="Asia/Kolkata",
+        opted_in=True,
+        quiet_start=time(21),
+        quiet_end=time(7),
+    )
+    plan = plan_reminder(request, now_utc=datetime(2026, 6, 1, 17, tzinfo=UTC))
+    assert plan.status == "expired" and plan.reason == "past_due"
+    assert plan.send_at_utc is None
+    future = plan_reminder(
+        request.model_copy(update={"due_local": datetime(2026, 6, 2, 1)}),
+        now_utc=datetime(2026, 6, 1, 17, tzinfo=UTC),
+    )
+    assert future.status == "deferred"
+    delivery = MockDelivery()
+    assert not delivery.execute(
+        future, now_utc=future.send_at_utc, consent_active=False
+    )
+    assert delivery.execute(future, now_utc=future.send_at_utc, consent_active=True)
+    assert not delivery.execute(future, now_utc=future.send_at_utc, consent_active=True)
 
 
 @pytest.mark.parametrize(

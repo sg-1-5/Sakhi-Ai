@@ -56,8 +56,10 @@ expire and authorization invalidation methods. `InMemoryMemoryRepository` is
 the only implementation. It stores synthetic objects in process memory and has
 no filesystem, database or network capability. Authorization is checked before
 all application data operations and rechecked after embedding/search or other
-yield points. Search filters owner and expiry before embedding/ranking, uses
-bounded cosine ranking, ties equal scores by recency, drops nonpositive scores,
+yield points. Direct retrieval, search, ranking and final result selection
+filter the authorized owner and exact conversation before exposing records;
+account-wide memory is not supported. Search uses bounded cosine ranking, ties
+equal scores by recency, drops nonpositive scores,
 limits result count, rejects active duplicate text and ignores stale records.
 Correction increments a revision and rejects stale expected revisions.
 Withdrawal removes records and context for the authorized synthetic
@@ -93,8 +95,11 @@ The gate is synthetic test infrastructure. `synthetic-memory-demo-only` is not
 a proposed production consent scope. The demo's expiry values are explicit
 test inputs, not a retention recommendation. No real accounts, backend records,
 delegations, providers or external embeddings can enter this route. This
-implementation does not claim production revocation atomicity: in-memory
-rechecks narrow races but a real adapter must coordinate authorization,
+The synthetic in-memory gate commits insertion while holding the same
+generation lock used by grant/withdrawal. A stale create lease cannot insert
+under a later re-grant; withdrawal still removes the conversation's stored
+records and context. This is a process-local guarantee only. The implementation
+does not claim production revocation atomicity: a real adapter must coordinate authorization,
 deletion and final delivery transactionally or through a reviewed revocation
 protocol. Short-term context is in-process and disappears on restart. No
 automatic extraction persistence exists.

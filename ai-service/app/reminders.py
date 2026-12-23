@@ -77,23 +77,38 @@ def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPla
         if now_utc.tzinfo is None:
             raise ValueError("now_utc must be timezone aware")
         local = due.astimezone(zone)
+        if due <= now_utc.astimezone(UTC):
+            status, reason, due = "expired", "past_due", None
+        else:
+            status = reason = ""  # assigned by the scheduling branches below
         quiet = request.quiet_start is not None and request.quiet_end is not None
-        in_quiet = quiet and (
-            request.quiet_start <= local.time().replace(tzinfo=None) < request.quiet_end
-            if request.quiet_start < request.quiet_end
-            else local.time().replace(tzinfo=None) >= request.quiet_start
-            or local.time().replace(tzinfo=None) < request.quiet_end
+        in_quiet = (
+            status != "expired"
+            and quiet
+            and (
+                request.quiet_start
+                <= local.time().replace(tzinfo=None)
+                < request.quiet_end
+                if request.quiet_start < request.quiet_end
+                else local.time().replace(tzinfo=None) >= request.quiet_start
+                or local.time().replace(tzinfo=None) < request.quiet_end
+            )
         )
         if in_quiet:
             status, reason = "deferred", "quiet_hours"
+            end_date = local.date()
+            local_time = local.time().replace(tzinfo=None)
+            if (
+                request.quiet_start > request.quiet_end
+                and local_time >= request.quiet_start
+            ):
+                end_date += timedelta(days=1)
             local = _localize_strict(
-                datetime.combine(local.date() + timedelta(days=1), request.quiet_end),
+                datetime.combine(end_date, request.quiet_end),
                 zone,
             )
             due = local.astimezone(UTC)
-        elif due <= now_utc.astimezone(UTC):
-            status, reason, due = "expired", "past_due", None
-        else:
+        elif status != "expired":
             status, reason = "scheduled", "eligible"
     return ReminderPlan(
         status=status,

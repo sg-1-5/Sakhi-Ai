@@ -12,9 +12,9 @@ import re
 import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -33,6 +33,7 @@ MemoryKind = Literal[
 ]
 Provenance = Literal["direct_user", "generated_summary", "application_metadata"]
 AUTHORIZATION_SCOPE = "synthetic-memory-demo-only"
+T = TypeVar("T")
 
 
 class MemoryModel(BaseModel):
@@ -158,6 +159,9 @@ class MemoryAuthorizationGate(Protocol):
         self, owner_id: str, conversation_id: str
     ) -> AuthorizationLease: ...
     async def recheck(self, lease: AuthorizationLease) -> bool: ...
+    async def commit_if_current(
+        self, lease: AuthorizationLease, operation: Callable[[], T]
+    ) -> T: ...
 
 
 class AuthorizationDenied(PermissionError):
@@ -218,6 +222,23 @@ class InMemoryAuthorizationGate:
             current.authorization_id == lease.authorization_id
             and current.revision == lease.revision
         )
+
+    async def commit_if_current(
+        self, lease: AuthorizationLease, operation: Callable[[], T]
+    ) -> T:
+        """Run a non-awaiting repository mutation atomically with revocation."""
+        async with self._lock:
+            current = self._items.get((lease.owner_id, lease.conversation_id))
+            if (
+                current is None
+                or current.authorization_id != lease.authorization_id
+                or current.revision != lease.revision
+                or current.expires_at <= datetime.now(UTC)
+            ):
+                raise AuthorizationDenied(
+                    "Authorization changed during memory creation."
+                )
+            return operation()
 
 
 class MemoryEmbeddingProvider(Protocol):
@@ -308,9 +329,8 @@ class InMemoryMemoryRepository:
             record = MemoryRecord.model_validate(
                 record.model_copy(update={"semantic_metadata": metadata}).model_dump()
             )
-        if not await self._gate.recheck(lease):
-            raise AuthorizationDenied("Authorization changed during memory creation.")
-        async with self._lock:
+
+        def insert() -> MemoryRecord:
             if record.memory_id in self._items:
                 raise ValueError("Memory identifier already exists.")
             duplicate = any(
@@ -324,7 +344,9 @@ class InMemoryMemoryRepository:
             self._items[record.memory_id] = record
             if vector is not None:
                 self._vectors[record.memory_id] = tuple(vector)
-        return record
+            return record
+
+        return await self._gate.commit_if_current(lease, insert)
 
     async def retrieve(
         self, owner_id: str, conversation_id: str, memory_id: str
@@ -336,6 +358,7 @@ class InMemoryMemoryRepository:
                 record
                 if record
                 and record.owner_id == owner_id
+                and record.conversation_id == conversation_id
                 and record.expires_at > datetime.now(UTC)
                 else None
             )
@@ -353,13 +376,15 @@ class InMemoryMemoryRepository:
             or not 1 <= limit <= self._max_results
         ):
             return ()
-        # Owner/expiry filtering happens before any memory text is embedded or ranked.
+        # Scope and expiry filtering happens before any text is embedded or ranked.
         now = datetime.now(UTC)
         async with self._lock:
             candidates = tuple(
                 (record, self._vectors.get(key))
                 for key, record in self._items.items()
-                if record.owner_id == owner_id and record.expires_at > now
+                if record.owner_id == owner_id
+                and record.conversation_id == conversation_id
+                and record.expires_at > now
             )
         if self._embedder is None:
             return ()
@@ -394,6 +419,7 @@ class InMemoryMemoryRepository:
                 for record in current
                 if record is not None
                 and record.owner_id == owner_id
+                and record.conversation_id == conversation_id
                 and record.expires_at > datetime.now(UTC)
             )
 
