@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import resource
 import statistics
 import sys
 from time import perf_counter
@@ -15,6 +14,17 @@ from app.semantic_fixtures import (
     SEMANTIC_EVALUATION_CASES,
     synthetic_multilingual_documents,
 )
+
+
+def _load_resource():
+    try:
+        import resource
+    except ImportError:
+        return None
+    return resource
+
+
+_resource = _load_resource()
 
 
 def _metrics(index, method_name, *, cases, k, minimum_score):
@@ -82,9 +92,94 @@ def math_ceil_95(length: int) -> int:
     return max(1, (95 * length + 99) // 100)
 
 
-def _peak_rss_mb() -> float:
-    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+def _windows_rss_mb() -> tuple[float, float] | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = (
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            )
+
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        get_current_process = ctypes.windll.kernel32.GetCurrentProcess
+        get_current_process.restype = wintypes.HANDLE
+        get_process_memory_info = ctypes.windll.psapi.GetProcessMemoryInfo
+        get_process_memory_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(ProcessMemoryCounters),
+            wintypes.DWORD,
+        )
+        get_process_memory_info.restype = wintypes.BOOL
+        succeeded = get_process_memory_info(
+            get_current_process(), ctypes.byref(counters), counters.cb
+        )
+        if not succeeded:
+            return None
+        megabyte = 1024 * 1024
+        return (
+            counters.WorkingSetSize / megabyte,
+            counters.PeakWorkingSetSize / megabyte,
+        )
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
+def _current_rss_mb() -> float | None:
+    if sys.platform == "win32":
+        values = _windows_rss_mb()
+        return None if values is None else values[0]
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _peak_rss_mb() -> float | None:
+    if sys.platform == "win32":
+        values = _windows_rss_mb()
+        return None if values is None else values[1]
+    if _resource is None:
+        return None
+    try:
+        value = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss
+    except (AttributeError, OSError, ValueError):
+        return None
+    # getrusage reports bytes on macOS and KiB on Linux and the BSDs.
     return value / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+
+def _memory_snapshot() -> dict[str, float | str | None]:
+    current = _current_rss_mb()
+    peak = _peak_rss_mb()
+    if current is not None and peak is not None:
+        # The observed current working set is itself a lower bound on peak RSS.
+        peak = max(current, peak)
+    return {
+        "current_rss_mb": None if current is None else round(current, 2),
+        "current_rss_status": "available" if current is not None else "unavailable",
+        "peak_rss_mb": None if peak is None else round(peak, 2),
+        "peak_rss_status": "available" if peak is not None else "unavailable",
+    }
 
 
 def evaluate(index, *, method_names, minimum_score=0.15, k=3):
@@ -121,7 +216,7 @@ def main() -> None:
     if bool(args.model) != bool(args.local_model_path):
         parser.error("--model and --local-model-path must be supplied together.")
     chunks = _chunks()
-    start_rss = _peak_rss_mb()
+    memory_before = _memory_snapshot()
     started = perf_counter()
     if args.model:
         spec = MODEL_SPECS[args.model]
@@ -149,8 +244,8 @@ def main() -> None:
                 "embedding_passages_per_second": round(len(chunks) / build_seconds, 2)
                 if args.model and build_seconds
                 else None,
-                "peak_process_rss_mb": round(_peak_rss_mb(), 2),
-                "peak_rss_delta_mb": round(max(0.0, _peak_rss_mb() - start_rss), 2),
+                "memory_before_indexing": memory_before,
+                "memory_after_evaluation": _memory_snapshot(),
                 "methods": results,
             },
             ensure_ascii=False,

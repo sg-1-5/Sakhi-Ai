@@ -1536,3 +1536,24 @@ Rechecked the RAG trust boundaries after integration. The reference-document sch
 | `git diff --check origin/develop...HEAD`, `git diff --check` and `git diff --cached --check` | Passed with no whitespace diagnostics. |
 
 The merge and checks were local. No PR was created and no feature branch was pushed. Hosted CI, joint architecture/security/safety review, qualified clinical review and item-level source reuse verification remain necessary before merge or any real corpus use.
+
+### Sprint 5B review corrections · 2026-12-23
+
+Qualified retrieval document identity as `(source_id, document_id)` for keyword/vector document deduplication and reciprocal-rank fusion. Ingestion chunk IDs now include the source identity, keeping citations distinct when separate approved sources reuse a document ID and content. Source approvals remain independently checked against each source's existing URL, metadata, license and normalized-content hash. A compatibility tie-break reproduces the prior hash ordering for existing unique-source documents, then orders colliding source identities deterministically. The four PR #21 safety corrections, pinned MiniLM/E5 revisions, local-only model loading, E5 query/passage prefixes, ranking behavior, citation checks and safe abstention remain intact.
+
+Made evaluator memory measurement portable without new dependencies. `resource` is imported conditionally; Linux reports current RSS from `/proc/self/status`, Windows uses the standard-library `ctypes` process working-set counters, and POSIX `getrusage` supplies peak RSS with platform-specific units. JSON now reports current and peak RSS separately with explicit `available`/`unavailable` status and null values when unavailable. The observed current RSS is treated as a lower bound if a platform's peak counter is unexpectedly smaller. Windows was simulated in tests; actual Windows execution remains unverified.
+
+| Verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider` | **595 passed** in 7.42 s. |
+| Focused RAG and semantic tests: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py tests/test_semantic_retrieval.py tests/test_evaluate_rag.py` | **31 passed** in 1.04 s. |
+| Shared contracts: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Ruff: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` from `ai-service/` | Passed. |
+| Changed-file format: Ruff `format --check` on `app/medical_knowledge.py`, `evaluate_rag.py`, and the two changed tests | **4 files already formatted**. |
+| Dependency check: `/tmp/sakhi-sprint4a-venv/bin/python -m pip check` | No broken requirements found. |
+| Offline `evaluate_rag.py`, `demonstrate_rag.py`, and multilingual keyword/hybrid demonstration | Passed with synthetic fixtures; the demonstration rendered retrieved synthetic citations and safely abstained on an irrelevant query. No network or provider calls. |
+| Offline pinned MiniLM evaluator | Passed. Hybrid P@3 0.3333, R@3 1.0, MRR 0.9444, nDCG@3 0.9590; retrieval metrics match the recorded fixture results. |
+| Offline pinned E5-small evaluator at threshold 0.5 | Passed. Hybrid P@3/R@3/MRR/nDCG@3 were 0.3333/1.0/1.0/1.0; all three irrelevant cases abstained, matching recorded results. |
+| Git whitespace checks | Passed: `git diff --check` and `git diff --cached --check`. |
+
+The document identity fix does not change prior benchmark retrieval results on the existing fixture: all nine documents share one source and have unique document IDs, and the compatibility tie-break retains their previous order. Both local pinned-model evaluators confirmed the recorded quality metrics, so the historical load/latency benchmark table was reused. Current and peak RSS now have separate evaluator fields; the old standalone benchmark measurements remain the measured outputs of their original process runs. The test environment had no Windows host, so the native Windows API path and platform-specific units still need execution on Windows. No backend, frontend, shared contract, dependency manifest, or model snapshot was modified. No commit, push, or merge was made.

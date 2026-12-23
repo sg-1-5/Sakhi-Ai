@@ -281,7 +281,8 @@ def ingest_document(
                 continue
             seen_hashes.add(digest)
             chunk_id = hashlib.sha256(
-                f"{document.document_id}:{document.version}:{digest}".encode()
+                f"{document.source_id}:{document.document_id}:"
+                f"{document.version}:{digest}".encode()
             ).hexdigest()[:32]
             chunks.append(
                 DocumentChunk(
@@ -333,15 +334,28 @@ def _embed_query(embedder: EmbeddingProvider, text: str) -> tuple[float, ...]:
     )
 
 
+def _document_identity(chunk: DocumentChunk) -> tuple[str, str]:
+    return chunk.source_id, chunk.document_id
+
+
+def _chunk_rank_key(chunk: DocumentChunk) -> tuple[str, str, str, int]:
+    # Retain the pre-source-qualified stable order for existing unique sources.
+    legacy_chunk_key = hashlib.sha256(
+        f"{chunk.document_id}:{chunk.version}:{chunk.content_hash}".encode()
+    ).hexdigest()[:32]
+    return legacy_chunk_key, chunk.source_id, chunk.document_id, chunk.ordinal
+
+
 def _deduplicate_documents(
     hits: list[RetrievalHit], *, limit: int
 ) -> tuple[RetrievalHit, ...]:
     output: list[RetrievalHit] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for hit in hits:
-        if hit.chunk.document_id in seen:
+        identity = _document_identity(hit.chunk)
+        if identity in seen:
             continue
-        seen.add(hit.chunk.document_id)
+        seen.add(identity)
         output.append(hit)
         if len(output) == limit:
             break
@@ -461,7 +475,7 @@ class InMemoryKnowledgeIndex:
             (cosine_similarity(query_vector, self._vectors[c.chunk_id]), c)
             for c in self._chunks
         ]
-        ranked.sort(key=lambda pair: (-pair[0], pair[1].chunk_id))
+        ranked.sort(key=lambda pair: (-pair[0], _chunk_rank_key(pair[1])))
         hits = [
             RetrievalHit(chunk=chunk, score=score)
             for score, chunk in ranked
@@ -482,7 +496,7 @@ class InMemoryKnowledgeIndex:
             score = overlap / max(1, sum(query_terms.values()))
             if score:
                 scored.append((score, chunk))
-        scored.sort(key=lambda pair: (-pair[0], pair[1].chunk_id))
+        scored.sort(key=lambda pair: (-pair[0], _chunk_rank_key(pair[1])))
         hits = [RetrievalHit(chunk=chunk, score=score) for score, chunk in scored]
         return _deduplicate_documents(hits, limit=top_k)
 
@@ -494,11 +508,12 @@ class InMemoryKnowledgeIndex:
         candidate_count = min(10, max(top_k, top_k * 3))
         keyword = self.keyword_search(query, top_k=candidate_count)
         semantic = self.vector_search(query, top_k=candidate_count)
-        fused: dict[str, tuple[DocumentChunk, float]] = {}
+        fused: dict[tuple[str, str], tuple[DocumentChunk, float]] = {}
         for ranking in (keyword, semantic):
             for rank, hit in enumerate(ranking, start=1):
-                prior = fused.get(hit.chunk.document_id)
-                fused[hit.chunk.document_id] = (
+                identity = _document_identity(hit.chunk)
+                prior = fused.get(identity)
+                fused[identity] = (
                     hit.chunk if prior is None else prior[0],
                     (0.0 if prior is None else prior[1]) + 1 / (rrf_k + rank),
                 )
