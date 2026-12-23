@@ -1557,3 +1557,18 @@ Made evaluator memory measurement portable without new dependencies. `resource` 
 | Git whitespace checks | Passed: `git diff --check` and `git diff --cached --check`. |
 
 The document identity fix does not change prior benchmark retrieval results on the existing fixture: all nine documents share one source and have unique document IDs, and the compatibility tie-break retains their previous order. Both local pinned-model evaluators confirmed the recorded quality metrics, so the historical load/latency benchmark table was reused. Current and peak RSS now have separate evaluator fields; the old standalone benchmark measurements remain the measured outputs of their original process runs. The test environment had no Windows host, so the native Windows API path and platform-specific units still need execution on Windows. No backend, frontend, shared contract, dependency manifest, or model snapshot was modified. No commit, push, or merge was made.
+
+### Sprint 5B regression-test follow-up · 2026-12-23
+
+Reviewed the copied `ai-service/tests/test_evaluate_rag.py`. Its tests verify that importing the optional POSIX `resource` module can fail without preventing portable evaluator use; unavailable current and peak RSS values are emitted as `null` with `unavailable` statuses; and current RSS and peak RSS are reported in distinct fields with `available` statuses when measurements succeed. The existing evaluator and source corrections from `72ed355` remain present at `HEAD` (`79bea4d`); no source correction was duplicated or changed.
+
+| Verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider` from `ai-service/` | **595 passed** in 8.40 s. |
+| Focused RAG/semantic/evaluator regression tests: `/tmp/sakhi-sprint4a-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_rag_tools.py tests/test_semantic_retrieval.py tests/test_evaluate_rag.py` from `ai-service/` | **31 passed** in 1.17 s. |
+| Shared contract suite: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Ruff: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` from `ai-service/` | Passed. |
+| Ruff formatting: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff format --check app/medical_knowledge.py evaluate_rag.py tests/test_medical_knowledge.py tests/test_evaluate_rag.py` from `ai-service/` | **4 files already formatted**. |
+| Git whitespace: `git diff --check` and `git diff --cached --check` from repository root | Passed with no diagnostics. |
+
+The focused result includes the copied evaluator tests. The regression follow-up changed this build log only; the copied test remains untracked in the worktree, and no commit, push, merge, or other worktree change was made.
