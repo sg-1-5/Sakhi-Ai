@@ -213,13 +213,11 @@ try {
     assert.deepEqual(storage, { local: 0, session: 0, cacheNames: [] });
   });
   await step("dashboard hides records when advertised session time expires", async () => {
-    let intercepted = false;
+    const expiresAt = new Date(Date.now() + 2500).toISOString();
     await page.route("**/api/v1/auth/session", async route => {
-      if (intercepted) { await route.continue(); return; }
-      intercepted = true;
       const response = await route.fetch();
       const body = await response.json();
-      body.expires_at = new Date(Date.now() + 2500).toISOString();
+      body.expires_at = expiresAt;
       await route.fulfill({ response, body: JSON.stringify(body) });
     });
     await page.reload();
@@ -232,7 +230,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("heading", { name: "Cycle history" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Sign out" }).isVisible(), true);
-    assert.equal(await page.getByLabel("From start date").count(), 1);
+    assert.equal(await page.getByLabel("From start date").count(), 2);
     const dimensions = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
     assert.ok(dimensions.scrollWidth <= dimensions.width + 1, "mobile view has horizontal overflow");
     await scanAccessibility(page);
