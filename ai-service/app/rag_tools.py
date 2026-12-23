@@ -5,7 +5,11 @@ from typing import Annotated
 from pydantic import Field
 
 from app.agent_tools import ToolModel, ToolRegistry, ToolSpec
-from app.medical_knowledge import InMemoryKnowledgeIndex, assemble_context
+from app.medical_knowledge import (
+    ChunkEligibility,
+    InMemoryKnowledgeIndex,
+    assemble_context_with_hits,
+)
 
 
 class RAGQuery(ToolModel):
@@ -23,6 +27,7 @@ def synthetic_rag_registry(
     *,
     retrieval_method: str = "keyword_search",
     minimum_score: float = 0.15,
+    source_registry: ChunkEligibility,
 ) -> ToolRegistry:
     """No model-selected source or account data; only supplied index is searchable."""
     if retrieval_method not in {"keyword_search", "vector_search", "hybrid_search"}:
@@ -32,8 +37,16 @@ def synthetic_rag_registry(
 
     async def retrieve(arguments: RAGQuery) -> RAGEvidence:
         hits = getattr(index, retrieval_method)(arguments.query, top_k=4)
+        hits = tuple(hit for hit in hits if source_registry.eligible_chunk(hit.chunk))
         if not hits or hits[0].score < minimum_score:
             hits = ()
+        context, context_hits = assemble_context_with_hits(
+            hits,
+            eligibility=source_registry.eligible_chunk,
+        )
+        hits = context_hits
+        if not hits:
+            return RAGEvidence(abstained=True, hits=[], evidence_context="")
         serialized = [
             {
                 "chunk_id": hit.chunk.chunk_id,
@@ -49,15 +62,28 @@ def synthetic_rag_registry(
         return RAGEvidence(
             abstained=not hits,
             hits=serialized,
-            evidence_context=assemble_context(hits),
+            evidence_context=context,
         )
 
     def render(payload: dict[str, object]) -> str:
         result = RAGEvidence.model_validate(payload)
         if result.abstained:
             return "I don't have enough approved educational evidence to answer that. Please ask a qualified healthcare professional about personal concerns."
+        if not result.hits:
+            return "I don't have enough approved educational evidence to answer that. Please ask a qualified healthcare professional about personal concerns."
         refs = []
         for item in result.hits:
+            chunk_id = item.get("chunk_id")
+            chunk = index.get_chunk(chunk_id) if isinstance(chunk_id, str) else None
+            if (
+                chunk is None
+                or not source_registry.eligible_chunk(chunk)
+                or item.get("text") != chunk.text
+                or item.get("publisher") != chunk.publisher
+                or item.get("url") != chunk.source_url
+                or item.get("version") != chunk.version
+            ):
+                return "I don't have enough approved educational evidence to answer that. Please ask a qualified healthcare professional about personal concerns."
             refs.append(
                 f"{item['text']} [Source: {item['publisher']}, {item['url']}, version {item['version']}; citation {item['chunk_id']}]"
             )

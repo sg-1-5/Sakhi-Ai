@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -16,8 +17,12 @@ from app.medical_knowledge import (
     Citation,
     ClinicalReviewStatus,
     DeterministicHashEmbedding,
+    DocumentState,
+    GovernedDocument,
     GroundedAnswer,
     InMemoryKnowledgeIndex,
+    LicenseStatus,
+    MedicalSourceRegistry,
     ReferenceDocument,
     RetrievalHit,
     SourceApproval,
@@ -88,6 +93,119 @@ def test_ingestion_normalizes_chunks_and_bounds_overlap():
     assert all(len(c.text) <= 128 and c.end_offset > c.start_offset for c in chunks)
     assert chunks[0].text.startswith("one two")
     assert len({chunk.chunk_id for chunk in chunks}) == len(chunks)
+
+
+def test_governed_registry_exact_hash_expiry_withdrawal_and_stale_index():
+    from datetime import datetime
+
+    now = [datetime(2026, 12, 23, tzinfo=UTC)]
+    item = GovernedDocument(
+        source_id="synthetic_eval",
+        document_id="eval-cycles",
+        publisher="Synthetic evaluation fixture",
+        source_url="https://example.invalid/synthetic_eval/eval-cycles",
+        title="Synthetic topic label: menstrual_cycles",
+        topic="non-medical fixture",
+        language="en",
+        version="fixture-v1",
+        content="synthetic educational label only",
+        retrieved_on=date(2026, 12, 23),
+        license_status=LicenseStatus.PUBLIC_DOMAIN,
+        license_evidence="Invented fixture, no copied source text.",
+        attribution_requirements="none for invented text",
+        translation_requirements="not applicable",
+        clinical_review_status=ClinicalReviewStatus.APPROVED,
+        clinical_reviewer_provenance="synthetic test-only reviewer record",
+        clinical_review_scope="registry mechanics only",
+        approval_expires_at=datetime(2026, 12, 24, tzinfo=UTC),
+        state=DocumentState.APPROVED,
+    )
+    registry = MedicalSourceRegistry((item,), clock=lambda: now[0])
+    fixture_doc, fixture_approval = _approved_doc("synthetic educational label only")
+    chunks = ingest_document(fixture_doc, fixture_approval)
+    # The governed registry evaluates existing source-qualified index entries.
+    index = InMemoryKnowledgeIndex(chunks, None, eligibility=registry.eligible_chunk)
+    assert index.keyword_search("synthetic educational label")
+    now[0] = datetime(2026, 12, 24, tzinfo=UTC)
+    assert (
+        registry.state("synthetic_eval", "eval-cycles", "fixture-v1")
+        == DocumentState.EXPIRED
+    )
+    assert not index.keyword_search("synthetic educational label")
+    now[0] = datetime(2026, 12, 23, tzinfo=UTC)
+    registry.withdraw("synthetic_eval", "eval-cycles", "fixture-v1")
+    assert (
+        registry.state("synthetic_eval", "eval-cycles", "fixture-v1")
+        == DocumentState.WITHDRAWN
+    )
+    assert not index.keyword_search("synthetic educational label")
+
+
+def test_governed_registry_rejects_mutable_version_replacement():
+    from datetime import UTC, datetime
+
+    item = GovernedDocument(
+        source_id="test_source",
+        document_id="test_doc",
+        publisher="Synthetic fixture",
+        source_url="https://example.invalid/test",
+        title="Invented label",
+        topic="fixture",
+        language="en",
+        version="v1",
+        content="invented non-medical label",
+        retrieved_on=date(2026, 12, 23),
+        license_status=LicenseStatus.PUBLIC_DOMAIN,
+        license_evidence="Invented fixture only",
+        clinical_review_status=ClinicalReviewStatus.APPROVED,
+        clinical_reviewer_provenance="synthetic test-only marker, not clinical review",
+        clinical_review_scope="registry lifecycle test",
+        approval_expires_at=datetime(2027, 1, 1, tzinfo=UTC),
+        state=DocumentState.APPROVED,
+    )
+    registry = MedicalSourceRegistry((item,))
+    with pytest.raises(ValueError, match="immutable"):
+        registry.register(item.model_copy(update={"content": "changed content"}))
+    with pytest.raises(ValueError, match="new document version"):
+        registry.replace_version(item, prior_version="v1")
+    replacement = item.model_copy(
+        update={"version": "v2", "content": "new invented non-medical label"}
+    )
+    registry.replace_version(replacement, prior_version="v1")
+    assert registry.state("test_source", "test_doc", "v1") == DocumentState.SUPERSEDED
+    assert registry.state("test_source", "test_doc", "v2") == DocumentState.APPROVED
+
+
+def test_governed_approval_requires_separate_license_and_clinical_evidence():
+    from datetime import datetime
+
+    base = {
+        "source_id": "s",
+        "document_id": "d",
+        "publisher": "Fixture",
+        "source_url": "https://example.invalid/d",
+        "title": "Invented",
+        "topic": "fixture",
+        "language": "en",
+        "version": "v1",
+        "content": "invented non-medical text",
+        "retrieved_on": date(2026, 12, 23),
+        "license_status": LicenseStatus.UNKNOWN,
+        "approval_expires_at": datetime(2027, 1, 1, tzinfo=UTC),
+        "state": DocumentState.APPROVED,
+    }
+    with pytest.raises(ValueError, match="reuse grant"):
+        GovernedDocument(**base)
+    with pytest.raises(ValueError, match="clinical review"):
+        GovernedDocument(
+            **(
+                base
+                | {
+                    "license_status": LicenseStatus.PUBLIC_DOMAIN,
+                    "license_evidence": "recorded synthetic evidence",
+                }
+            )
+        )
 
 
 def test_rejects_malformed_and_unapproved_sources():
@@ -420,6 +538,135 @@ def test_structured_generation_uses_shared_budget_and_abstains_when_exhausted():
     assert not answer.abstained and len(answer.citations) == 1
     assert abstention.abstained and not abstention.citations
     assert sent == 1
+
+
+@pytest.mark.parametrize("change", ["withdraw", "expire"])
+def test_approval_change_during_provider_generation_abstains(change):
+    doc, approvals = _approved_doc("An exact invented evidence span.")
+    chunk = ingest_document(doc, approvals)[0]
+    now = [datetime(2026, 12, 23, tzinfo=UTC)]
+    governed = GovernedDocument(
+        source_id=doc.source_id,
+        document_id=doc.document_id,
+        publisher=doc.publisher,
+        source_url=doc.source_url,
+        title=doc.title,
+        topic=doc.topics[0].value,
+        language=doc.language,
+        version=doc.version,
+        content=doc.content,
+        retrieved_on=doc.retrieved_on,
+        license_status=LicenseStatus.PUBLIC_DOMAIN,
+        license_evidence="Invented test fixture; no copied material.",
+        clinical_review_status=ClinicalReviewStatus.APPROVED,
+        clinical_reviewer_provenance="synthetic test state; no real clinical approval",
+        clinical_review_scope="revocation regression only",
+        approval_expires_at=datetime(2026, 12, 24, tzinfo=UTC),
+        state=DocumentState.APPROVED,
+    )
+    source_registry = MedicalSourceRegistry((governed,), clock=lambda: now[0])
+    hit = RetrievalHit(chunk=chunk, score=0.9)
+    sent = 0
+
+    def prepare(_system, _content, _schema):
+        async def send(_limit):
+            nonlocal sent
+            sent += 1
+            if change == "withdraw":
+                source_registry.withdraw(doc.source_id, doc.document_id, doc.version)
+            else:
+                now[0] = datetime(2026, 12, 24, tzinfo=UTC)
+            return ProviderReply(
+                json.dumps(
+                    {
+                        "answer": "An exact invented evidence span.",
+                        "abstained": False,
+                        "citations": [
+                            {
+                                "chunk_id": chunk.chunk_id,
+                                "quote": "An exact invented evidence span.",
+                            }
+                        ],
+                    }
+                )
+            )
+
+        return InferenceCall("mock", "revocation-race", send, local=True)
+
+    async def run():
+        return await generate_grounded_answer(
+            "query",
+            (hit,),
+            prepare,
+            InferenceSession(InferenceBudget(max_calls=1), InferenceMetrics()),
+            eligibility=source_registry.eligible_chunk,
+        )
+
+    answer = asyncio.run(run())
+    assert sent == 1
+    assert answer.abstained
+    assert answer.citations == ()
+
+
+def test_approval_change_after_context_assembly_blocks_provider_dispatch():
+    doc, approvals = _approved_doc("An exact invented evidence span.")
+    chunk = ingest_document(doc, approvals)[0]
+    now = [datetime(2026, 12, 23, tzinfo=UTC)]
+    governed = GovernedDocument(
+        source_id=doc.source_id,
+        document_id=doc.document_id,
+        publisher=doc.publisher,
+        source_url=doc.source_url,
+        title=doc.title,
+        topic=doc.topics[0].value,
+        language=doc.language,
+        version=doc.version,
+        content=doc.content,
+        retrieved_on=doc.retrieved_on,
+        license_status=LicenseStatus.PUBLIC_DOMAIN,
+        license_evidence="Invented test fixture; no copied material.",
+        clinical_review_status=ClinicalReviewStatus.APPROVED,
+        clinical_reviewer_provenance="synthetic test state; no real clinical approval",
+        clinical_review_scope="revocation regression only",
+        approval_expires_at=datetime(2026, 12, 24, tzinfo=UTC),
+        state=DocumentState.APPROVED,
+    )
+    source_registry = MedicalSourceRegistry((governed,), clock=lambda: now[0])
+    calls = 0
+    provider_sends = 0
+
+    def eligibility(candidate):
+        nonlocal calls
+        calls += 1
+        # Initial hit filtering and context assembly succeed. Revoke at the
+        # explicit pre-dispatch check, after context has already been assembled.
+        if calls == 3:
+            source_registry.withdraw(
+                candidate.source_id, candidate.document_id, candidate.version
+            )
+        return source_registry.eligible_chunk(candidate)
+
+    def prepare(_system, _content, _schema):
+        async def send(_limit):
+            nonlocal provider_sends
+            provider_sends += 1
+            return ProviderReply("{}")
+
+        return InferenceCall("mock", "pre-dispatch-race", send, local=True)
+
+    async def run():
+        return await generate_grounded_answer(
+            "query",
+            (RetrievalHit(chunk=chunk, score=0.9),),
+            prepare,
+            InferenceSession(InferenceBudget(max_calls=1), InferenceMetrics()),
+            eligibility=eligibility,
+        )
+
+    answer = asyncio.run(run())
+    assert answer.abstained
+    assert calls >= 3
+    assert provider_sends == 0
 
 
 def test_generation_citations_cannot_reference_hits_truncated_from_context():

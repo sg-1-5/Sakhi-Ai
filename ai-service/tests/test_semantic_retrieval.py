@@ -94,11 +94,16 @@ def test_keyword_tokenizer_preserves_devanagari_marks_and_avoids_single_letter_n
 def test_rag_registry_uses_configurable_abstention_and_method():
     index, _ = _index(FixtureSemanticEmbedder())
     with pytest.raises(ValueError, match="Unknown retrieval"):
-        synthetic_rag_registry(index, retrieval_method="magical")
+        synthetic_rag_registry(
+            index, source_registry=object(), retrieval_method="magical"
+        )
     with pytest.raises(ValueError, match="Abstention"):
-        synthetic_rag_registry(index, minimum_score=1.1)
+        synthetic_rag_registry(index, source_registry=object(), minimum_score=1.1)
     registry = synthetic_rag_registry(
-        index, retrieval_method="hybrid_search", minimum_score=0.9
+        index,
+        source_registry=object(),
+        retrieval_method="hybrid_search",
+        minimum_score=0.9,
     )
     tool = registry.get("medical_knowledge_search")
     assert tool is not None
