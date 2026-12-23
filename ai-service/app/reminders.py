@@ -6,7 +6,7 @@ from threading import Lock
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ReminderModel(BaseModel):
@@ -24,6 +24,18 @@ class ReminderRequest(ReminderModel):
     quiet_end: time | None = None
     consent_active: bool = True
 
+    @model_validator(mode="after")
+    def validate_local_time(self) -> "ReminderRequest":
+        if self.due_local.tzinfo is not None:
+            raise ValueError("due_local must be a naive local wall time")
+        if (self.quiet_start is None) != (self.quiet_end is None):
+            raise ValueError("quiet hours require both start and end")
+        if self.quiet_start is not None and self.quiet_start.tzinfo is not None:
+            raise ValueError("quiet hours must be local wall times")
+        if self.quiet_end is not None and self.quiet_end.tzinfo is not None:
+            raise ValueError("quiet hours must be local wall times")
+        return self
+
 
 class ReminderPlan(ReminderModel):
     status: Literal["scheduled", "deferred", "denied", "expired"]
@@ -34,6 +46,20 @@ class ReminderPlan(ReminderModel):
     reason: Literal[
         "eligible", "quiet_hours", "opt_in_required", "consent_withdrawn", "past_due"
     ]
+
+
+def _localize_strict(value: datetime, zone: ZoneInfo) -> datetime:
+    first = value.replace(tzinfo=zone, fold=0)
+    second = value.replace(tzinfo=zone, fold=1)
+    first_wall = first.astimezone(UTC).astimezone(zone).replace(tzinfo=None)
+    second_wall = second.astimezone(UTC).astimezone(zone).replace(tzinfo=None)
+    if first_wall != value or second_wall != value:
+        raise ValueError("Local reminder time does not exist in this timezone")
+    if first.utcoffset() != second.utcoffset():
+        raise ValueError(
+            "Ambiguous local reminder time requires an explicit DST policy"
+        )
+    return first
 
 
 def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPlan:
@@ -47,7 +73,7 @@ def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPla
             zone = ZoneInfo(request.timezone)
         except ZoneInfoNotFoundError:
             raise ValueError("Unknown IANA timezone") from None
-        due = request.due_local.replace(tzinfo=zone).astimezone(UTC)
+        due = _localize_strict(request.due_local, zone).astimezone(UTC)
         if now_utc.tzinfo is None:
             raise ValueError("now_utc must be timezone aware")
         local = due.astimezone(zone)
@@ -60,8 +86,9 @@ def plan_reminder(request: ReminderRequest, *, now_utc: datetime) -> ReminderPla
         )
         if in_quiet:
             status, reason = "deferred", "quiet_hours"
-            local = datetime.combine(
-                local.date() + timedelta(days=1), request.quiet_end, zone
+            local = _localize_strict(
+                datetime.combine(local.date() + timedelta(days=1), request.quiet_end),
+                zone,
             )
             due = local.astimezone(UTC)
         elif due <= now_utc.astimezone(UTC):

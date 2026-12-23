@@ -10,6 +10,9 @@ def test_synthetic_cycle_evaluation_is_repeatable_and_reports_uncertainty_metric
         and "mae_days" in result
         and "interval_coverage" in result
     )
+    assert result["cases"] == 8
+    assert result["abstentions"] > 0
+    assert result["mean_interval_width_days"] > 0
 
 
 def test_evaluation_inventory_covers_required_security_and_language_axes():

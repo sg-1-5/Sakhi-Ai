@@ -1,5 +1,8 @@
 from datetime import UTC, date, datetime, time
 
+import pytest
+from pydantic import ValidationError
+
 from app.monitoring import AlertDeduplicator, CycleRecord, MonitoringRequest, monitor
 from app.reminders import MockDelivery, ReminderRequest, plan_reminder
 
@@ -32,6 +35,33 @@ def test_monitoring_relative_change_and_deduplication():
     assert d.claim("owner", "event") and not d.claim("owner", "event")
 
 
+def test_monitoring_does_not_relabel_an_older_interval_when_latest_is_missing():
+    history = (
+        CycleRecord(start=date(2026, 1, 1), end=date(2026, 1, 5)),
+        CycleRecord(start=date(2026, 1, 29), end=date(2026, 2, 2)),
+        CycleRecord(start=date(2026, 2, 26), end=date(2026, 3, 2)),
+        CycleRecord(start=None, end=None),
+        CycleRecord(start=date(2026, 4, 5), end=None),
+    )
+    codes = {item.code for item in monitor(MonitoringRequest(history=history)).findings}
+    assert "insufficient_history" in codes
+    assert "early_relative_to_history" not in codes
+    assert "late_relative_to_history" not in codes
+
+
+def test_monitoring_does_not_bridge_missing_latest_duration_or_symptoms():
+    history = (
+        CycleRecord(start=date(2026, 1, 1), end=date(2026, 1, 5), symptoms=("cramps",)),
+        CycleRecord(
+            start=date(2026, 1, 29), end=date(2026, 2, 2), symptoms=("cramps",)
+        ),
+        CycleRecord(start=date(2026, 2, 26), end=None, symptoms=None),
+    )
+    codes = {item.code for item in monitor(MonitoringRequest(history=history)).findings}
+    assert "duration_changed" not in codes
+    assert "symptoms_changed" not in codes
+
+
 def test_reminder_opt_in_quiet_hours_and_idempotent_mock_delivery():
     request = ReminderRequest(
         owner_key="synthetic-owner",
@@ -55,3 +85,37 @@ def test_reminder_opt_in_quiet_hours_and_idempotent_mock_delivery():
     assert not delivery.execute(plan, now_utc=due, consent_active=True)
     denied = plan_reminder(request.model_copy(update={"opted_in": False}), now_utc=due)
     assert denied.status == "denied"
+
+
+def test_reminder_requires_naive_local_time_and_complete_quiet_hours():
+    values = {
+        "owner_key": "synthetic-owner",
+        "occurrence_key": "event-2",
+        "kind": "period",
+        "due_local": datetime(2026, 6, 1, 9),
+        "timezone": "Asia/Kolkata",
+        "opted_in": True,
+    }
+    with pytest.raises(ValidationError):
+        ReminderRequest.model_validate(
+            {**values, "due_local": datetime(2026, 6, 1, 9, tzinfo=UTC)}
+        )
+    with pytest.raises(ValidationError):
+        ReminderRequest.model_validate({**values, "quiet_start": time(22)})
+
+
+@pytest.mark.parametrize(
+    "local_time",
+    [datetime(2026, 3, 8, 2, 30), datetime(2026, 11, 1, 1, 30)],
+)
+def test_reminder_fails_closed_for_nonexistent_or_ambiguous_dst_times(local_time):
+    request = ReminderRequest(
+        owner_key="synthetic-owner",
+        occurrence_key="dst-event",
+        kind="period",
+        due_local=local_time,
+        timezone="America/New_York",
+        opted_in=True,
+    )
+    with pytest.raises(ValueError, match="Local reminder time|Ambiguous local"):
+        plan_reminder(request, now_utc=datetime(2026, 1, 1, tzinfo=UTC))

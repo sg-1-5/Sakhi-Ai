@@ -1714,3 +1714,40 @@ Documented mock-safe configuration, local model controls, budgets, logging redac
 | `python -m pip check` | No broken requirements found. |
 
 The initial suite run hung due to a synchronous lambda returning an async readiness coroutine. The handler was corrected to a native async endpoint; the targeted health tests and final full suite pass. No dependencies or model weights were downloaded. No platform-owned files or shared contracts were changed.
+
+### Final AI MVP acceptance · Sprint 7B closure and AI-owned review · 2026-12-23
+
+From `6372d9c`, added `app/final_acceptance_eval.py` and independent held-out query cases, separate from the earlier calibration/held-out fixtures. The fixed corpus has nine invented English/Hindi/Hinglish documents. The new query split contains 18 queries (12 relevant, 6 irrelevant), with four relevant and two irrelevant per language. Five repetitions per method give 60 relevant and 30 irrelevant executions per method at k=3 and threshold 0.15.
+
+| Method | P@3 | R@3 | MRR | nDCG@3 | Relevant abstention | Irrelevant abstention | Citation accepted |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Keyword | 0.3333 | 1.0000 | 0.8333 | 0.8770 | 0.0000 | 1.0000 | 1.0000 |
+| Deterministic hash-vector control | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 0.8333 | 1.0000 |
+| Hybrid RRF | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 0.8333 | 1.0000 |
+
+Recall@3 was 1.0 for each language across methods. Denominator definitions and the binary nDCG convention are in `ai-service/EVALUATION_SPRINT_7B.md`. Citation success requires the target result and an exact-span citation accepted by the production validator; target misses count as citation failures. The test synthesizes a valid citation from the retrieved chunk, so this measures provenance validation, not model-generated citation behavior.
+
+Measured local timings: keyword mean/p50/p95 0.849/0.842/0.934 ms at 1083 q/s; deterministic hash-vector 1.577/1.588/1.701 ms at 606 q/s; hybrid 2.377/2.393/2.560 ms at 408 q/s. 270 sequential method calls took 0.452 s and 0.446 s process CPU (98.6% of one core). Process peak RSS rose from 33.71 to 33.84 MB. This includes Python and the small fixture index; no learned-model weights or HTTP/provider overhead were loaded. These are one-process microbenchmark measurements, not service SLOs.
+
+The fixed pinned model directories `/tmp/sakhi-5b-semantic-models/{multilingual-e5-small/614241f622f53c4eeff9890bdc4f31cfecc418b3,paraphrase-multilingual-MiniLM-L12-v2/e8f8c211226b894fcb81acc59f3b34ba3efd5f42}` and `/tmp/sakhi-5b-semantic-venv` were checked and are absent. No weights/dependencies were downloaded. The vector method uses the existing deterministic hash control and is explicitly not a semantic model; prior pinned-model measurements refer to a different old split. New-split MiniLM/E5 metrics remain unavailable.
+
+Expanded chronology evaluation now covers eight sequences, including stable, varied, irregular, missing-start and insufficient-history cases. There are 29 test targets: 10 predictions and 19 abstentions (65.52%), MAE 3.20 days, RMSE 5.06 days, coverage 1.00 on predictions, mean interval width 10.30 days. The baseline interval uses observed min/max plus fixed two-day padding and is not calibrated.
+
+Focused synthetic end-to-end/component adversarial regression selection passed **28 tests** after review fixes. It includes forged chunk/source and citation rejection, memory owner isolation and withdrawal during search/generation with injection-like stored text, unauthorized tool/invalid output safe fallback, provider timeout/late result, and delegation failure-before-body checks. This sample does not establish broad attack resistance.
+
+Final AI-owned review fixed four confirmed edge cases: monitoring no longer labels an older interval as the latest when current start is missing; monitoring does not bridge a missing newest duration or symptom observation; reminder planning rejects aware local times and incomplete quiet-hour pairs; and ambiguous/nonexistent DST times fail closed until an approved policy specifies handling. Focused regressions were added. Existing process-local memory/replay/dedup behavior remains explicitly non-production. Exact Person 2 review, key/replay and contract approval dependencies are in `ai-service/EVALUATION_SPRINT_7B.md`; these gates do not block independent review of the AI-owned changes.
+
+Final verification after those fixes:
+
+| Check | Actual result |
+|---|---|
+| Full AI suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` | **630 passed** in 8.10 s. |
+| Focused final retrieval/cycle/monitor/reminder/security selection | **28 passed** in 2.73 s. |
+| Shared contract suite: `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` | **4 passed** in 0.046 s. |
+| Offline demos: agent, analytics, history adapter, RAG, Sprint 5C, symptom analytics and memory | All seven exited successfully using synthetic data. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff check .` | Passed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check .` | Two pre-existing files remain unformatted: `LANGCHAIN_SPRINT_3B.md` and `app/history_adapter.py`. All files changed in this continuation are formatted. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed; final staged whitespace check recorded in the acceptance commit. |
+
+AI-owned implementation is ready for independent review, with learned MiniLM/E5 measurements for the new split unavailable because local snapshots were absent. Shared Person 2 integration, trust/consent ratification and clinical review remain approval gates for enabling their corresponding capabilities; they do not block review of this AI-owned branch.

@@ -69,12 +69,13 @@ def monitor(request: MonitoringRequest) -> MonitoringResult:
                 priority="informational",
             )
         )
-    gaps = [
-        (b.start - a.start).days
+    gaps = tuple(
+        (b.start - a.start).days if a.start and b.start and b.start > a.start else None
         for a, b in pairwise(rows)
-        if a.start and b.start and b.start > a.start
-    ]
-    if len(gaps) < 2:
+    )
+    current_gap = gaps[-1] if gaps else None
+    prior_gaps = [gap for gap in gaps[:-1] if gap is not None]
+    if current_gap is None or len(prior_gaps) < 1:
         findings.append(
             MonitoringFinding(
                 code="insufficient_history",
@@ -83,34 +84,37 @@ def monitor(request: MonitoringRequest) -> MonitoringResult:
                 priority="informational",
             )
         )
-    elif rows and rows[-1].start:
-        expected = sorted(gaps[:-1])
-        current = gaps[-1]
-        if expected:
-            if current < min(expected):
-                findings.append(
-                    MonitoringFinding(
-                        code="early_relative_to_history",
-                        explanation="The latest recorded start-to-start interval is shorter than prior recorded intervals.",
-                        certainty="relative_comparison",
-                        priority="routine",
-                    )
+    else:
+        if current_gap < min(prior_gaps):
+            findings.append(
+                MonitoringFinding(
+                    code="early_relative_to_history",
+                    explanation="The latest recorded start-to-start interval is shorter than prior recorded intervals.",
+                    certainty="relative_comparison",
+                    priority="routine",
                 )
-            elif current > max(expected):
-                findings.append(
-                    MonitoringFinding(
-                        code="late_relative_to_history",
-                        explanation="The latest recorded start-to-start interval is longer than prior recorded intervals.",
-                        certainty="relative_comparison",
-                        priority="routine",
-                    )
+            )
+        elif current_gap > max(prior_gaps):
+            findings.append(
+                MonitoringFinding(
+                    code="late_relative_to_history",
+                    explanation="The latest recorded start-to-start interval is longer than prior recorded intervals.",
+                    certainty="relative_comparison",
+                    priority="routine",
                 )
-    durations = [
-        (r.end - r.start).days + 1
-        for r in rows
-        if r.start and r.end and r.end >= r.start
-    ]
-    if len(durations) >= 2 and durations[-1] != durations[-2]:
+            )
+    previous, latest = rows[-2:] if len(rows) >= 2 else (None, None)
+    if (
+        previous
+        and latest
+        and previous.start
+        and previous.end
+        and latest.start
+        and latest.end
+        and previous.end >= previous.start
+        and latest.end >= latest.start
+        and (latest.end - latest.start).days != (previous.end - previous.start).days
+    ):
         findings.append(
             MonitoringFinding(
                 code="duration_changed",
@@ -119,8 +123,13 @@ def monitor(request: MonitoringRequest) -> MonitoringResult:
                 priority="routine",
             )
         )
-    complete_symptoms = [r.symptoms for r in rows if r.symptoms is not None]
-    if len(complete_symptoms) >= 2 and complete_symptoms[-1] != complete_symptoms[-2]:
+    if (
+        previous
+        and latest
+        and previous.symptoms is not None
+        and latest.symptoms is not None
+        and latest.symptoms != previous.symptoms
+    ):
         findings.append(
             MonitoringFinding(
                 code="symptoms_changed",
