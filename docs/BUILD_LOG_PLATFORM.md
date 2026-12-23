@@ -544,3 +544,37 @@ Inspected the final three Sprint 4D corrections and aligned the draft text and s
 | `git diff --check` and staged whitespace check | Passed after integration changes. |
 
 ADR-010 and the product, retention, historical-link and purpose-specific AI consent decisions remain **unapproved**. This contract-only branch adds no backend endpoint, migration, real-data AI retrieval or direct AI database access. No push or PR merge was performed.
+
+## Sprint 2F persistence authorization check — 2026-12-23
+
+Fetched `origin/develop` and created the isolated `feature/platform-observation-persistence` worktree at `4c4e764` (the merged Sprint 2E contract PR #20). The active cycle-history checkout and its uncommitted files were left untouched. Inspected the merged OpenAPI contract, ADR-010, database design, existing models, migrations and restricted runtime grants.
+
+No Sprint 2E persistence semantics have been formally approved. ADR-010 still says **proposal only; joint contract review required** and explicitly does not approve implementation. `DATABASE_DESIGN.md` labels its observation migration **not approved**. The contract notes still defer count definitions, incomplete reporting windows, same-day occurrence ordering, historical period-link retention, notes and receipt privacy, and purpose-specific AI consent. In particular, implementing the required count-window constraints and period-deletion unlink behavior now would make product and retention choices that the decision record reserves for both developers. Stopped before adding models, a migration or tests for an unapproved schema. No source, shared contract, AI or frontend files were changed.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; `origin/develop` is `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | 4 passed, 0 failed, 0 skipped. |
+| `python -m ruff check app tests` from `backend/` | Passed. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check app tests` from `backend/` | Failed on 6 pre-existing files; 12 were already formatted. No backend file was edited. |
+| `git diff --check` before this log entry | Passed. |
+| Restricted-role PostgreSQL tests and migration upgrade/downgrade | Not run: no approved observation schema or migration exists to verify. Existing development data was not touched. |
+
+Before implementation, both developers need to record the approved Sprint 2E storage semantics and amend ADR-010's proposal status. This includes the exact count and incomplete-window rules, period-deletion link retention, note and idempotent-receipt policy, and the boundary between canonical records and future AI processing. Product approval does not itself authorize AI access or a new consent purpose.
+
+## Sprint 2E joint-ratification preparation — 2026-12-23
+
+Rechecked `origin/develop` at `4c4e764` and read ADR-010, the database and API notes, merged OpenAPI schemas, synthetic fixtures, and contract tests. No exact joint approval of Sprint 2E count, incomplete-window, historical-link, notes, receipt-retention or AI-consent semantics is recorded. Prepared [the ratification review packet](OBSERVATION_RATIFICATION_PROPOSAL.md) with precise **candidate** rules, consequences and remaining decisions. ADR-010 remains proposal-only; the API and database notes link to the packet. No proposed rule was promoted into the normative OpenAPI contract or fixtures, and no endpoint, model, migration or AI access was added.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; latest `origin/develop` remained `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `python -m pytest -q tests/test_symptom_analytics.py -p no:cacheprovider` in `ai-service/` | **35 passed, 0 failed, 0 skipped**; compatibility check only, with no AI source changes. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed; contract test file already formatted. |
+| `python -m ruff check app tests` and two-file analytics format check in `ai-service/` | Passed; both checked analytics files already formatted. |
+| `python -m json.tool` on OpenAPI and mocks | Both parsed successfully. |
+| `git diff --check` | Passed before this log update; final check follows. |
+
+The ratification packet is ready for both developers' review. It is not approval to build observation storage. The existing uncommitted cycle-history checkout and development databases were not touched. No commit, push or merge was made.

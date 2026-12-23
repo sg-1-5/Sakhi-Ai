@@ -35,6 +35,11 @@ Implementation acceptance checks: filter inclusivity and reversed/malformed date
 
 ## Sprint 2E observation contract proposal (joint review pending)
 
+The [Sprint 2E ratification proposal](OBSERVATION_RATIFICATION_PROPOSAL.md) separates accepted
+platform privacy boundaries from unresolved product rules. Its candidate count, completeness,
+period-link and receipt semantics are not normative OpenAPI requirements until both developers
+approve them. No current public observation endpoint or AI data retrieval is enabled by this draft.
+
 Keep `POST /api/v1/symptoms` and `POST /api/v1/bleeding`; propose owner-scoped list `GET` on each collection and `GET`, `PUT` full correction, and `DELETE` on each `/{symptom_id}` or `/{bleeding_id}`. This is a shared-contract draft, not endpoint authorization. Public reads and writes manage only the verified session account's canonical records. Writes require allowed Origin, session-bound CSRF, and durable `Idempotency-Key`; corrections require strict integer `expected_revision`, deletions require quoted integer `If-Match`. A stale revision or conflicting key returns sanitized `409`; missing and foreign IDs share `404`. Replays recheck authorization and return the original receipt after the mutation and receipt commit atomically. Review and define the receipt retention period before implementation.
 
 List endpoints use optional inclusive `from_date` and `through_date` bounds on the observation's **local date**, `limit` default 20 and maximum 100, and an opaque cursor bound to account, normalized filters and effective limit. Invalid dates, reversed bounds, malformed/tampered/oversized cursors, invalid IANA timezones, future local dates and wrong timestamp offsets yield sanitized `422`. Pages are not frozen snapshots; corrections and deletions between pages can cause omissions or repeats. Multiple entries on the same local date are valid. A stable record ID may break pagination ties but must never be treated as occurrence chronology. Where an observation start is absent, comparisons that need within-day order remain unavailable.
