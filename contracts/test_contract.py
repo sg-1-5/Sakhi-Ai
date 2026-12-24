@@ -25,7 +25,7 @@ class ContractFixturesTest(unittest.TestCase):
 
     def test_each_operation_has_a_schema_valid_fixture(self):
         self.assertEqual(
-            set(OPERATIONS), set(MOCKS) - {"_errors", "_observation_errors"}
+            set(OPERATIONS), set(MOCKS) - {"_errors", "_observation_errors", "_integration"}
         )
         for name, operation in OPERATIONS.items():
             with self.subTest(operation=name):
@@ -80,6 +80,194 @@ class ContractFixturesTest(unittest.TestCase):
             MOCKS["_observation_errors"]["410"]["error"]["code"],
             "result_unavailable",
         )
+
+    def test_shared_ai_integration_contract_proposal(self):
+        schemas = SPEC["components"]["schemas"]
+        proposal = MOCKS["_integration"]
+        for key, schema_name in (
+            ("consent_revision_vector", "ConsentRevisionVector"),
+            ("delegation_header", "DelegationProtectedHeader"),
+            ("delegation_claims", "DelegationClaims"),
+            ("authorization_recheck", "AuthorizationRecheckRequest"),
+            ("authorization_recheck_reply", "AuthorizationRecheckReply"),
+            ("authorization_denied_reply", "AuthorizationRecheckReply"),
+            ("turn_commit", "ConversationTurnCommit"),
+            ("turn_receipt", "ConversationTurnReceipt"),
+            ("memory_record", "MemoryInterfaceRecord"),
+            ("memory_write", "MemoryWriteRequest"),
+            ("memory_page", "MemoryInterfacePage"),
+            ("conflict_error", "IntegrationError"),
+            ("unavailable_error", "IntegrationError"),
+            ("purge_request", "PurgeRequest"),
+            ("purge_acknowledgement", "PurgeAcknowledgement"),
+            ("reminder_request", "ReminderPlanRequest"),
+            ("reminder_reply", "ReminderPlanReply"),
+            ("reminder_schedule_request", "ReminderScheduleRequest"),
+            ("reminder_schedule_receipt", "ReminderScheduleReceipt"),
+        ):
+            with self.subTest(integration_fixture=key):
+                self.validate_schema(schemas[schema_name], proposal[key])
+
+        chat = SPEC["paths"]["/internal/v1/chat/messages"]["post"]
+        for status in ("401", "403", "409", "422", "429", "503"):
+            response = SPEC["components"]["responses"][f"IntegrationError{status}"]
+            self.assertEqual(
+                response["content"]["application/json"]["schema"],
+                {"$ref": "#/components/schemas/IntegrationError"},
+            )
+            self.assertEqual(
+                response["headers"]["Cache-Control"]["schema"]["enum"],
+                ["no-store"],
+            )
+            if status in ("429", "503"):
+                self.assertIn("Retry-After", response["headers"])
+        self.assertIn(
+            "append_turn",
+            chat["x-proposed-integration"]["backend-owned-interfaces"],
+        )
+        self.assertIn(
+            "memory_delete",
+            chat["x-proposed-integration"]["backend-owned-interfaces"],
+        )
+        proposed_ids = {
+            "platformAuthorizationRecheck",
+            "platformConversationTurnAppend",
+            "platformMemoryList",
+            "platformMemoryWrite",
+            "platformMemoryCorrect",
+            "platformMemoryDelete",
+            "platformPurge",
+            "aiReminderPlan",
+            "platformReminderSchedule",
+        }
+        for operation_id in proposed_ids:
+            operation = next(
+                op
+                for methods in SPEC["paths"].values()
+                for op in methods.values()
+                if op.get("operationId") == operation_id
+            )
+            self.assertEqual(
+                operation["x-contract-status"], "proposal-pending-joint-approval"
+            )
+            self.assertEqual(operation["security"][0].keys(), {"serviceToken"})
+            for response in operation["responses"].values():
+                if "$ref" in response:
+                    response = SPEC["components"]["responses"][
+                        response["$ref"].rsplit("/", 1)[-1]
+                    ]
+                self.assertEqual(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    ["no-store"],
+                )
+        self.assertEqual(
+            chat["x-proposed-integration"]["status"],
+            "proposal-pending-joint-approval",
+        )
+        self.assertEqual(
+            chat["requestBody"]["content"]["application/json"]["schema"],
+            {"$ref": "#/components/schemas/ChatInput"},
+        )
+        self.assertIn("X-Action-Grant", {p["name"] for p in chat["parameters"]})
+        self.assertEqual(
+            chat["responses"]["200"]["content"]["application/json"]["schema"],
+            {"$ref": "#/components/schemas/InternalChatReply"},
+        )
+        self.assertEqual(
+            chat["x-proposed-integration"]["idempotency-profile"]["receipt_expiry"],
+            "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
+        )
+        self.assertEqual(
+            SPEC["x-proposed-interface-signatures"]["conversation_turn_commit"]["owner"],
+            "platform",
+        )
+        self.assertEqual(
+            SPEC["x-proposed-interface-signatures"]["memory_write"]["owner"],
+            "platform",
+        )
+        self.assertEqual(
+            schemas["IntegrationConsentScope"]["x-contract-status"],
+            "proposal-pending-joint-approval",
+        )
+        self.assertEqual(
+            schemas["DelegationClaims"]["properties"]["body_sha256"]["pattern"],
+            "^[0-9a-f]{64}$",
+        )
+        self.assertEqual(
+            schemas["DelegationClaims"]["properties"]["scope"]["const"],
+            "chat:run",
+        )
+        self.assertEqual(
+            schemas["DelegationClaims"]["properties"]["purpose"]["const"],
+            "ai_chat",
+        )
+        self.assertEqual(chat["x-proposed-integration"]["body-limit-bytes"], 32768)
+        self.assertEqual(
+            schemas["PrivateContextEnvelope"]["properties"]["periods"]["maxItems"],
+            12,
+        )
+        self.assertEqual(
+            schemas["PrivateContextEnvelope"]["properties"]["symptoms"]["maxItems"],
+            30,
+        )
+        self.assertEqual(
+            schemas["PrivateContextEnvelope"]["properties"]["bleeding"]["maxItems"],
+            30,
+        )
+        for path, methods in SPEC["paths"].items():
+            if path.startswith("/internal/v1/chat/conversations") or path.startswith(
+                "/internal/v1/memories"
+            ):
+                for operation in methods.values():
+                    self.assertEqual(
+                        operation["x-contract-status"],
+                        "legacy-synthetic-ai-interface-not-shared-persistence",
+                    )
+
+        self.assertTrue(schemas["DraftInternalChatRequest"]["x-draft-only"])
+        self.assertTrue(schemas["DraftInternalChatReply"]["x-draft-only"])
+        self.validate_schema(
+            schemas["DraftInternalChatRequest"], proposal["chat_request"]
+        )
+        self.validate_schema(schemas["DraftInternalChatReply"], proposal["chat_reply"])
+        self.validate_schema(
+            schemas["PrivateContextEnvelope"], proposal["chat_request"]["context"]
+        )
+        bad_context = dict(proposal["chat_request"]["context"])
+        bad_context["bleeding"] = [
+            {
+                "date": "2030-03-09",
+                "timezone": "Asia/Kolkata",
+                "overflow": False,
+            }
+        ]
+        with self.assertRaises(ValidationError):
+            self.validate_schema(schemas["PrivateContextEnvelope"], bad_context)
+        oversized = dict(proposal["chat_request"]["context"])
+        oversized["periods"] = oversized["periods"] * 13
+        with self.assertRaises(ValidationError):
+            self.validate_schema(schemas["PrivateContextEnvelope"], oversized)
+        invalid_count = {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "product_type": "other",
+            "product_change_count": 1,
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "observation_minutes": 60,
+            "window_complete": True,
+        }
+        with self.assertRaises(ValidationError):
+            self.validate_schema(schemas["BleedingContext"], invalid_count)
+
+        vector = proposal["consent_revision_vector"]
+        with self.assertRaises(ValidationError):
+            self.validate_schema(
+                schemas["ConsentRevisionVector"], [vector[0], vector[0]]
+            )
+        claims = dict(proposal["delegation_claims"])
+        claims["body_sha256"] = "synthetic"
+        with self.assertRaises(ValidationError):
+            self.validate_schema(schemas["DelegationClaims"], claims)
 
     def test_cycle_history_contract(self):
         operation = SPEC["paths"]["/api/v1/cycles"]["get"]
