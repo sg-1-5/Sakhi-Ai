@@ -24,7 +24,9 @@ class ContractFixturesTest(unittest.TestCase):
         validator.validate(example)
 
     def test_each_operation_has_a_schema_valid_fixture(self):
-        self.assertEqual(set(OPERATIONS), set(MOCKS) - {"_errors"})
+        self.assertEqual(
+            set(OPERATIONS), set(MOCKS) - {"_errors", "_observation_errors"}
+        )
         for name, operation in OPERATIONS.items():
             with self.subTest(operation=name):
                 mock = MOCKS[name]
@@ -64,6 +66,20 @@ class ContractFixturesTest(unittest.TestCase):
                     "schema"
                 ]
                 self.validate_schema(schema, example)
+
+        for status, example in MOCKS["_observation_errors"].items():
+            response = errors[f"ObservationError{status}"]
+            schema = response["content"]["application/json"]["schema"]
+            with self.subTest(observation_status=status):
+                self.validate_schema(schema, example)
+                self.assertEqual(
+                    response["headers"]["Cache-Control"]["schema"]["enum"],
+                    ["no-store"],
+                )
+        self.assertEqual(
+            MOCKS["_observation_errors"]["410"]["error"]["code"],
+            "result_unavailable",
+        )
 
     def test_cycle_history_contract(self):
         operation = SPEC["paths"]["/api/v1/cycles"]["get"]
@@ -166,6 +182,15 @@ class ContractFixturesTest(unittest.TestCase):
                     self.assertIn(
                         "Idempotency-Key", {p["name"] for p in operation["parameters"]}
                     )
+                    self.assertEqual(
+                        operation["x-observation-receipt-lifetime-seconds"], 604800
+                    )
+                    self.assertIn("410", operation["responses"])
+                    self.assertIn(
+                        "keyed non-reversible request fingerprint",
+                        operation["description"],
+                    )
+                    self.assertIn("After receipt expiry", operation["description"])
                 self.assertIn(
                     "If-Match", {p["name"] for p in detail["delete"]["parameters"]}
                 )
@@ -217,15 +242,28 @@ class ContractFixturesTest(unittest.TestCase):
         bleeding = schemas["BleedingInput"]
         base = {"date": "2020-03-09", "timezone": "Asia/Kolkata"}
         self.validate_schema(bleeding, {**base, "flow": "unknown"})
-        self.validate_schema(bleeding, {**base, "overflow": False})
+        self.validate_schema(bleeding, {**base, "flow": "light"})
+        self.validate_schema(
+            bleeding,
+            {
+                **base,
+                "flow": "light",
+                "window_start": "2020-03-09T09:00:00+05:30",
+                "observation_minutes": 30,
+                "window_complete": False,
+            },
+        )
         self.assertIn(
-            "excluded from compatible-product",
+            "mixed or unclassified use cannot produce a comparable count",
             bleeding["properties"]["product_type"]["description"],
         )
         window = {
             "window_start": "2020-03-09T23:30:00+05:30",
             "observation_minutes": 90,
+            "window_complete": True,
         }
+        self.validate_schema(bleeding, {**base, **window, "overflow": False})
+        self.validate_schema(bleeding, {**base, **window, "overflow": True})
         self.validate_schema(bleeding, {**base, **window, "leakage_count": 0})
         self.validate_schema(
             bleeding,
@@ -235,6 +273,19 @@ class ContractFixturesTest(unittest.TestCase):
             base,
             {**base, "leakage_count": 1},
             {**base, "product_change_count": 1, **window},
+            {**base, "overflow": False},
+            {**base, **window, "overflow": False, "window_complete": False},
+            {**base, **window, "leakage_count": 0, "window_complete": False},
+            {**base, **window, "leakage_count": 0, "window_complete": "true"},
+            {**base, **window, "leakage_count": 0, "window_complete": 1},
+            {**base, **window, "product_type": "other", "product_change_count": 1},
+            {**base, **window, "overflow": False, "observation_minutes": 0},
+            {
+                **base,
+                **window,
+                "overflow": False,
+                "window_start": "2020-03-09T09:00:00",
+            },
             {**base, "flow": "light", "window_start": window["window_start"]},
             {
                 **base,
@@ -255,6 +306,19 @@ class ContractFixturesTest(unittest.TestCase):
                 self.validate_schema(bleeding, invalid)
         correction = {**base, "flow": "light", "expected_revision": 1}
         self.validate_schema(schemas["BleedingCorrection"], correction)
+        for name in ("BleedingInput", "BleedingCorrection", "BleedingObservation"):
+            candidate = {**base, **window, "overflow": False}
+            if name == "BleedingCorrection":
+                candidate["expected_revision"] = 1
+            if name == "BleedingObservation":
+                candidate["period_id"] = None
+            with self.subTest(schema=name):
+                self.validate_schema(schemas[name], candidate)
+                with self.assertRaises(ValidationError):
+                    self.validate_schema(
+                        schemas[name],
+                        {k: v for k, v in candidate.items() if k != "window_complete"},
+                    )
         for invalid in (True, "1", 1.5):
             with self.subTest(revision=invalid), self.assertRaises(ValidationError):
                 self.validate_schema(

@@ -545,6 +545,40 @@ Inspected the final three Sprint 4D corrections and aligned the draft text and s
 
 ADR-010 and the product, retention, historical-link and purpose-specific AI consent decisions remain **unapproved**. This contract-only branch adds no backend endpoint, migration, real-data AI retrieval or direct AI database access. No push or PR merge was performed.
 
+## Sprint 2F persistence authorization check — 2026-12-23
+
+Fetched `origin/develop` and created the isolated `feature/platform-observation-persistence` worktree at `4c4e764` (the merged Sprint 2E contract PR #20). The active cycle-history checkout and its uncommitted files were left untouched. Inspected the merged OpenAPI contract, ADR-010, database design, existing models, migrations and restricted runtime grants.
+
+No Sprint 2E persistence semantics have been formally approved. ADR-010 still says **proposal only; joint contract review required** and explicitly does not approve implementation. `DATABASE_DESIGN.md` labels its observation migration **not approved**. The contract notes still defer count definitions, incomplete reporting windows, same-day occurrence ordering, historical period-link retention, notes and receipt privacy, and purpose-specific AI consent. In particular, implementing the required count-window constraints and period-deletion unlink behavior now would make product and retention choices that the decision record reserves for both developers. Stopped before adding models, a migration or tests for an unapproved schema. No source, shared contract, AI or frontend files were changed.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; `origin/develop` is `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | 4 passed, 0 failed, 0 skipped. |
+| `python -m ruff check app tests` from `backend/` | Passed. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check app tests` from `backend/` | Failed on 6 pre-existing files; 12 were already formatted. No backend file was edited. |
+| `git diff --check` before this log entry | Passed. |
+| Restricted-role PostgreSQL tests and migration upgrade/downgrade | Not run: no approved observation schema or migration exists to verify. Existing development data was not touched. |
+
+Before implementation, both developers need to record the approved Sprint 2E storage semantics and amend ADR-010's proposal status. This includes the exact count and incomplete-window rules, period-deletion link retention, note and idempotent-receipt policy, and the boundary between canonical records and future AI processing. Product approval does not itself authorize AI access or a new consent purpose.
+
+## Sprint 2E joint-ratification preparation — 2026-12-23
+
+Rechecked `origin/develop` at `4c4e764` and read ADR-010, the database and API notes, merged OpenAPI schemas, synthetic fixtures, and contract tests. No exact joint approval of Sprint 2E count, incomplete-window, historical-link, notes, receipt-retention or AI-consent semantics is recorded. Prepared [the ratification review packet](OBSERVATION_RATIFICATION_PROPOSAL.md) with precise **candidate** rules, consequences and remaining decisions. ADR-010 remains proposal-only; the API and database notes link to the packet. No proposed rule was promoted into the normative OpenAPI contract or fixtures, and no endpoint, model, migration or AI access was added.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; latest `origin/develop` remained `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `python -m pytest -q tests/test_symptom_analytics.py -p no:cacheprovider` in `ai-service/` | **35 passed, 0 failed, 0 skipped**; compatibility check only, with no AI source changes. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed; contract test file already formatted. |
+| `python -m ruff check app tests` and two-file analytics format check in `ai-service/` | Passed; both checked analytics files already formatted. |
+| `python -m json.tool` on OpenAPI and mocks | Both parsed successfully. |
+| `git diff --check` | Passed before this log update; final check follows. |
+
+The ratification packet is ready for both developers' review. It is not approval to build observation storage. The existing uncommitted cycle-history checkout and development databases were not touched. No commit, push or merge was made.
+
 ## Sprint 3A frontend dashboard foundation — 2026-12-23
 
 Fetched `origin/develop` at `4c4e764` and created isolated `feature/platform-dashboard`; the active cycle-history API checkout and observation worktrees were not changed. The existing frontend was a single landing page with no auth, dashboard, API client or tests. Inspected the merged register/login/session, period write and cycle-history routes and their OpenAPI operations before building the UI.
@@ -715,3 +749,19 @@ After the user integrated `origin/develop` `f8a204b` (including PR #27), verifie
 | Live backend access-log probe | Synthetic `PUT /api/v1/periods/<UUID>/end?note=synthetic` returned **401**; log displayed `/api/v1/periods/{record}/end` without the UUID or query. |
 
 The isolated project's containers, network, synthetic volume and temporary environment files were removed after verification. Other worktrees and development volumes were untouched. PR #27 is merged, but canonical observations and real-user AI processing still require the joint decisions listed in `PLATFORM_COMPLETION_PROGRESS.md`. No commit, push, merge or deployment was made during this verification.
+
+## PR #23 shared-contract ratification check - 2026-12-24
+
+Fetched `origin/develop` at `d7c48c5`; PR #27 head `fadff260` and PR #30 head `5422743` are ancestors. In the existing `feature/platform-observation-persistence` worktree, integrated develop with `git merge --no-commit --no-ff origin/develop`. The sole conflict was this build log: retained the PR #23 observation entries and the incoming platform MVP entries in chronological order. No merge commit was made; all other worktrees were preserved.
+
+Reconciled Person 1's PR #23 comments in [the observation decision record](OBSERVATION_RATIFICATION_PROPOSAL.md) and prepared [the separate shared integration proposal](SHARED_INTEGRATION_DECISION_PROPOSAL.md). After the initial review packet, the user supplied both developers' explicit joint approval of twelve observation rules. ADR-010 now marks **observation contract semantics ratified**. Updated OpenAPI and synthetic fixtures for complete anchored windows on counts/overflow, named-product replacement counts, minimal seven-day keyed receipts, and sanitized changed/deleted/deletion replay outcomes. Corrected four malformed date-filter descriptions. No endpoint, migration or live AI integration was added.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 4 passed, 0 failed, 0 skipped after ratification changes. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both passed. |
+| `Draft202012Validator.check_schema` over OpenAPI component schemas | 48 component schemas valid. |
+| `python -m ruff check contracts` and `python -m ruff format --check contracts` | Both passed; 1 Python file already formatted. |
+| `git diff --check`, `git diff --cached --check`, `git diff --name-only --diff-filter=U` | No whitespace errors or unresolved conflicts. |
+
+The receipt expires 604800 seconds after transaction commit. Within that window, incompatible key reuse and changed-resource replay return sanitized 409; deleted-resource replay returns sanitized 410 `result_unavailable`; authorized deletion replay returns bodyless 204. After expiry, the key has no replay guarantee and a repeated creation can create a new record. Contract regressions cover the schema and declared outcomes; runtime, migration and PostgreSQL behavior remain untested because persistence is not implemented. Separate joint approval is still needed for purpose-specific AI consent, delegation, conversation/memory persistence, reminders, broader retention/erasure and any public integration errors. Existing development databases were not used.
