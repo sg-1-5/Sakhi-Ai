@@ -956,7 +956,7 @@
     "/api/v1/symptoms": {
       "post": {
         "operationId": "logSymptom",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Subjective severity zero differs from missing. Symptom notes are deferred pending retention and receipt review.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Subjective severity zero differs from missing. Free-text notes are excluded. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay. A repeated create after expiry may create another observation.",
         "x-owner": "platform",
         "security": [
           {
@@ -1003,6 +1003,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -1027,7 +1030,8 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "get": {
         "operationId": "listSymptomObservations",
@@ -1105,7 +1109,7 @@
           {
             "name": "from_date",
             "in": "query",
-            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "description": "Inclusive lower bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1116,7 +1120,7 @@
           {
             "name": "through_date",
             "in": "query",
-            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "description": "Inclusive upper bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1130,7 +1134,7 @@
     "/api/v1/bleeding": {
       "post": {
         "operationId": "logBleeding",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. At least one bleeding measure is required; count observations require a complete anchored window. Symptom notes are deferred pending retention and receipt review.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. At least one bleeding measure is required; overflow and count observations require window_start, observation_minutes and window_complete=true. Free-text notes are excluded. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay. A repeated create after expiry may create another observation.",
         "x-owner": "platform",
         "security": [
           {
@@ -1177,6 +1181,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -1201,7 +1208,8 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "get": {
         "operationId": "listBleedingObservations",
@@ -1279,7 +1287,7 @@
           {
             "name": "from_date",
             "in": "query",
-            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "description": "Inclusive lower bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1290,7 +1298,7 @@
           {
             "name": "through_date",
             "in": "query",
-            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "description": "Inclusive upper bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -3118,7 +3126,7 @@
       },
       "put": {
         "operationId": "correctSymptomObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3168,6 +3176,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3202,11 +3213,12 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "delete": {
         "operationId": "deleteSymptomObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Authorized deletion replay returns bodyless 204. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3249,6 +3261,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3283,7 +3298,8 @@
               "example": "\"1\""
             }
           }
-        ]
+        ],
+        "x-observation-receipt-lifetime-seconds": 604800
       }
     },
     "/api/v1/bleeding/{bleeding_id}": {
@@ -3355,7 +3371,7 @@
       },
       "put": {
         "operationId": "correctBleedingObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3405,6 +3421,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3439,11 +3458,12 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "delete": {
         "operationId": "deleteBleedingObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Authorized deletion replay returns bodyless 204. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3486,6 +3506,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3520,7 +3543,8 @@
               "example": "\"1\""
             }
           }
-        ]
+        ],
+        "x-observation-receipt-lifetime-seconds": 604800
       }
     }
   },
@@ -4129,14 +4153,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -4148,21 +4172,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -4181,10 +4205,15 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -4209,21 +4238,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "Bleeding": {
         "type": "object",
@@ -5277,14 +5382,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -5296,21 +5401,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -5329,10 +5434,15 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -5357,21 +5467,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "BleedingCorrection": {
         "type": "object",
@@ -5411,14 +5597,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -5430,21 +5616,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -5463,16 +5649,21 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
           },
           "expected_revision": {
             "type": "integer",
             "minimum": 1,
             "example": 1,
             "description": "Exact current revision required for atomic replacement; booleans, strings and floats are invalid."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -5497,21 +5688,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "BleedingHistory": {
         "type": "object",
@@ -5678,7 +5945,7 @@
         }
       },
       "ObservationError409": {
-        "description": "Conflict or idempotency replay mismatch",
+        "description": "Conflict; on mutations, stale revision, incompatible idempotency key, or changed-resource replay",
         "content": {
           "application/json": {
             "schema": {
@@ -5771,6 +6038,36 @@
             "schema": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        }
+      },
+      "ObservationError410": {
+        "description": "Expired result of a still-valid idempotency receipt: sanitized result_unavailable, no health values",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error",
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "const": "result_unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
             }
           }
         }

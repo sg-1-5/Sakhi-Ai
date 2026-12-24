@@ -21,8 +21,17 @@ class HealthResponse(BaseModel):
     service: Literal["ai-service"] = "ai-service"
 
 
+class ReadinessResponse(BaseModel):
+    status: Literal["ready"] = "ready"
+    mode: Literal["mock", "configured"]
+
+
 async def health() -> HealthResponse:
     return HealthResponse()
+
+
+async def ready(mode: Literal["mock", "configured"]) -> ReadinessResponse:
+    return ReadinessResponse(mode=mode)
 
 
 def create_app(
@@ -72,6 +81,11 @@ def create_app(
     # Supply a verifier only when constructing an isolated synthetic test app.
     app.state.delegation_verifier = delegation_verifier
     app.get("/health", response_model=HealthResponse, tags=["operations"])(health)
+
+    async def readiness() -> ReadinessResponse:
+        return await ready("mock" if selected.provider == "mock" else "configured")
+
+    app.get("/readyz", response_model=ReadinessResponse, tags=["operations"])(readiness)
     app.include_router(chat_router)
     app.add_exception_handler(ChatHTTPError, chat_error_response)
     return app

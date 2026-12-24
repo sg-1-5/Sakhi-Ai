@@ -273,7 +273,8 @@
       "product_type": "pad",
       "product_change_count": 3,
       "observation_minutes": 720,
-      "window_start": "2030-03-09T09:00:00+05:30"
+      "window_start": "2030-03-09T09:00:00+05:30",
+      "window_complete": true
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -287,7 +288,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 1
@@ -545,7 +547,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "period_id": null,
-            "window_start": "2030-03-09T09:00:00+05:30"
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -612,7 +615,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "period_id": null,
-            "window_start": "2030-03-09T09:00:00+05:30"
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -881,7 +885,8 @@
       "product_type": "pad",
       "product_change_count": 3,
       "observation_minutes": 720,
-      "window_start": "2030-03-09T09:00:00+05:30"
+      "window_start": "2030-03-09T09:00:00+05:30",
+      "window_complete": true
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -895,7 +900,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "period_id": null,
-        "window_start": "2030-03-09T09:00:00+05:30"
+        "window_start": "2030-03-09T09:00:00+05:30",
+        "window_complete": true
       },
       "source": "confirmed_chat",
       "revision": 1
@@ -1104,7 +1110,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "window_start": "2030-03-09T09:00:00+05:30",
-            "period_id": null
+            "period_id": null,
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -1134,7 +1141,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 1
@@ -1159,7 +1167,8 @@
       "product_change_count": 3,
       "observation_minutes": 720,
       "window_start": "2030-03-09T09:00:00+05:30",
-      "expected_revision": 1
+      "expected_revision": 1,
+      "window_complete": true
     },
     "response_headers": {
       "Cache-Control": "no-store"
@@ -1176,7 +1185,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 2
@@ -1196,5 +1206,21 @@
       "Cache-Control": "no-store"
     },
     "auth": "synthetic auth context"
+  },
+  "_observation_errors": {
+    "409": {
+      "error": {
+        "code": "conflict",
+        "message": "Synthetic conflict."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "410": {
+      "error": {
+        "code": "result_unavailable",
+        "message": "Synthetic result unavailable."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000001"
+    }
   }
 }

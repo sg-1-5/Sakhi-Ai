@@ -226,6 +226,41 @@ def test_history_access_log_redacts_query_string() -> None:
     assert "/api/v1/cycles HTTP/1.1" in record.getMessage()
 
 
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("/api/v1/periods?date=2020-01-01", "/api/v1/periods"),
+        (
+            "/api/v1/periods/123e4567-e89b-12d3-a456-426614174000",
+            "/api/v1/periods/{record}",
+        ),
+        (
+            "/api/v1/periods/123e4567-e89b-12d3-a456-426614174000/end?x=private",
+            "/api/v1/periods/{record}/end",
+        ),
+        ("/api/v1/periods/not-a-uuid?date=2020-01-01", "/api/v1/periods/{record}"),
+    ],
+)
+def test_period_access_log_redacts_record_identifier(
+    target: str, expected: str
+) -> None:
+    install_history_access_log_redaction()
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1", "PUT", target, "1.1", 200),
+        None,
+    )
+    for filter_ in logging.getLogger("uvicorn.access").filters:
+        filter_.filter(record)
+    assert record.args[2] == expected
+    assert "123e4567" not in record.getMessage()
+    assert "private" not in record.getMessage()
+
+
 @pytest.mark.parametrize("pool_timeout", [False, True])
 @pytest.mark.parametrize("rollback_fails", [False, True])
 def test_cycle_history_database_failures_are_sanitized_and_release_session(

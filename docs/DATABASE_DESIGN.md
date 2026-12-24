@@ -28,16 +28,16 @@ erDiagram
 | Reports and idempotency | Owner-scoped job and expiration. Store account, operation, key, payload fingerprint and outcome for replay. Keep response metadata minimal and purge on deletion. |
 | AI data | AI-owned conversations, messages, checkpoints and semantic items. Scope all operations by delegated subject. Use logical references across services and track purge completion. |
 
-### Sprint 2E observation migration proposal (not approved)
+### Sprint 2E observation migration plan (contract ratified; migration not implemented)
 
-The [Sprint 2E ratification proposal](OBSERVATION_RATIFICATION_PROPOSAL.md) identifies the
-count-window, period-link and receipt-retention choices that must be settled before this schema
-is approved. The design below remains a draft; do not create a migration from it yet.
+The [Sprint 2E observation decisions](OBSERVATION_RATIFICATION_PROPOSAL.md) are jointly approved
+for the shared contract. This section is a migration plan, not an implemented schema. No
+observation table or migration is added in the contract-only PR.
 
-Create separate `symptom_observations` and `bleeding_observations` tables only after shared-contract review. Each needs a UUID primary key, non-null `account_id`, local `date`, IANA `timezone`, server-owned `source`, positive `revision`, and UTC audit timestamps. Symptom kind and nullable severity (0–10) stay distinct. Bleeding flow, nullable overflow, nullable leakage and product counts, product type, offset-bearing window start instant, and positive elapsed duration stay separate. Database checks should enforce ranges, a reported bleeding measure, and complete count windows. Never convert missing values to zero or false.
+Create separate `symptom_observations` and `bleeding_observations` tables after the migration review. Each needs a UUID primary key, non-null `account_id`, local `date`, IANA `timezone`, server-owned `source`, positive `revision`, and UTC audit timestamps. Symptom kind and nullable severity (0–10) stay distinct. Bleeding flow, nullable overflow, nullable leakage and product counts, product type, offset-bearing window start instant, positive elapsed duration and `window_complete` stay separate. Database checks should enforce ranges, a reported bleeding measure, and all three anchored-window fields with `window_complete=true` for leakage counts, product-change counts and overflow. Never convert missing values to zero or false.
 
 Allow multiple observations on one local date. Index `(account_id, date DESC, id DESC)` for owner-scoped lists; a window-start index needs a measured query-plan reason before addition. An optional `period_id` must reference a period owned by the same account. A composite foreign key needs a matching unique `(account_id, id)` key on `periods`. On period deletion, clear **only `period_id`**; never null or change `account_id`, and never cascade-delete observations. Implement and test this behavior explicitly, including loaded and unloaded ORM relationships. The precise historical-link retention rule still needs joint approval.
 
-Give the restricted runtime role explicit grants for new tables and no schema ownership or consent-history mutation rights. An account-erasure path remains separately authorized. An observation mutation and its minimal idempotency receipt must commit or roll back together. Do not store free-text notes in a receipt; note acceptance and retention are deferred pending joint review.
+Give the restricted runtime role explicit grants for new tables and no schema ownership or consent-history mutation rights. An account-erasure path remains separately authorized. An observation mutation and its minimal idempotency receipt must commit or roll back together. A receipt keeps only keyed request fingerprint, minimal outcome/resource/revision metadata and UTC commit/expiry timestamps; no health response snapshots or free-text notes. Expiry is exactly 604800 seconds after commit. Deletion and stale-resource replay must follow ADR-010 without exposing old health values. Separate policies are still needed for any future notes and wider retention/erasure.
 
 Store audit timestamps in UTC. Derive cycle length as days between consecutive observed start dates and bleed duration as end minus start plus one. Unknown endpoints yield unknown durations. Corrections invalidate dependent predictions, reports or memories. PostgreSQL roles, separate migration revisions, TLS outside isolated local development, and account-scoped queries are required before introducing persistence.
