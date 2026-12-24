@@ -2200,13 +2200,44 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-proposed-integration": {
+          "status": "proposal-pending-joint-approval",
+          "request_schema": "DraftInternalChatRequest",
+          "reply_schema": "DraftInternalChatReply",
+          "delegation-profile": {
+            "protected_header": "DelegationProtectedHeader",
+            "claims": "DelegationClaims",
+            "request_body_binding": "SHA-256 of exact transmitted bytes",
+            "replay": "atomic cross-worker unique reservation through exp plus clock skew",
+            "key_rotation": "kid with bounded active/previous overlap"
+          },
+          "idempotency-profile": {
+            "key_scope": "authenticated account + conversation_id + operation",
+            "fingerprint": "exact validated request including conversation_id and context",
+            "replay_order": "recheck session, conversation ownership, current consent vector, and receipt before returning any result",
+            "same_request_unchanged": "return original success result without rerunning side effects",
+            "changed_fingerprint_or_conversation_revision": "409 idempotency_conflict",
+            "deleted_or_expired_conversation_data": "410 result_unavailable",
+            "receipt_expiry": "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
+            "after_expiry": "new attempt; clients must use a fresh key"
+          },
+          "backend-owned-interfaces": {
+            "authorize_and_recheck": "AuthorizationRecheckRequest -> AuthorizationRecheckReply; recheck before reads, writes, response release and replay; cancel work on false/unavailable.",
+            "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; atomic expected-revision transaction after authorization recheck.",
+            "memory_read": "(subject, conversation_id, current consent revision, bounded limit/cursor) -> MemoryInterfacePage.",
+            "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_correct": "memory_id + expected_revision + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal."
+          },
+          "body-limit-bytes": 32768
+        }
       }
     },
     "/internal/v1/chat/conversations": {
       "get": {
         "operationId": "aiConversations",
-        "description": "Backend service and delegated owner required.",
+        "description": "Backend service and delegated owner required. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2267,13 +2298,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/chat/conversations/{conversation_id}/messages": {
       "get": {
         "operationId": "aiMessages",
-        "description": "Backend service and delegated owner required.",
+        "description": "Backend service and delegated owner required. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2347,13 +2379,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/memories": {
       "get": {
         "operationId": "aiMemoryList",
-        "description": "Require backend caller, delegated owner and current consent.",
+        "description": "Require backend caller, delegated owner and current consent. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2414,13 +2447,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/memories/{memory_id}": {
       "patch": {
         "operationId": "aiMemoryCorrect",
-        "description": "Require backend caller, delegated owner and current consent. Enforce expected revision.",
+        "description": "Require backend caller, delegated owner and current consent. Enforce expected revision. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2499,11 +2533,12 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       },
       "delete": {
         "operationId": "aiMemoryDelete",
-        "description": "Require backend caller and delegated owner. Allow after revocation.",
+        "description": "Require backend caller and delegated owner. Allow after revocation. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2565,7 +2600,8 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/cycles": {
@@ -3545,6 +3581,796 @@
           }
         ],
         "x-observation-receipt-lifetime-seconds": 604800
+      }
+    },
+    "/internal/v1/platform/authorization/recheck": {
+      "post": {
+        "operationId": "platformAuthorizationRecheck",
+        "summary": "Recheck current session, ownership and consent",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "authorization:recheck"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationRecheckReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationRecheckRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/conversations/{conversation_id}/turns": {
+      "post": {
+        "operationId": "platformConversationTurnAppend",
+        "summary": "Atomically append an authorized conversation turn",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationTurnReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationTurnCommit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/memories": {
+      "get": {
+        "operationId": "platformMemoryList",
+        "summary": "Read owner- and conversation-scoped memory",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfacePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "platformMemoryWrite",
+        "summary": "Create consented memory",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfaceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryWriteRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/memories/{memory_id}": {
+      "patch": {
+        "operationId": "platformMemoryCorrect",
+        "summary": "Correct owner-scoped memory",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:write"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfaceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "platformMemoryDelete",
+        "summary": "Delete owner-scoped memory",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:delete"
+            ]
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted or already absent",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/internal/v1/platform/purges": {
+      "post": {
+        "operationId": "platformPurge",
+        "summary": "Run a scoped purge",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "purge:run"
+            ]
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAcknowledgement"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/reminders/plan": {
+      "post": {
+        "operationId": "aiReminderPlan",
+        "summary": "Produce an advisory reminder plan",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "ai",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "reminders:plan"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderPlanReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderPlanRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/reminder-schedules": {
+      "post": {
+        "operationId": "platformReminderSchedule",
+        "summary": "Create or cancel a backend-owned reminder schedule",
+        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "security": [
+          {
+            "serviceToken": [
+              "reminders:write"
+            ]
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderScheduleReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderScheduleRequest"
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -5808,6 +6634,1178 @@
             ]
           }
         }
+      },
+      "IntegrationConsentScope": {
+        "type": "string",
+        "enum": [
+          "ai_chat",
+          "cycle_history_ai",
+          "observation_ai",
+          "semantic_memory",
+          "reminders",
+          "history_retention"
+        ],
+        "description": "Proposal-only purpose registry. New AI processing scopes and versions remain pending joint approval; this schema does not activate consent or runtime processing.",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-proposed-policy-versions": {
+          "ai_chat": "v1",
+          "cycle_history_ai": "v1",
+          "observation_ai": "v1",
+          "semantic_memory": "v1",
+          "reminders": "v1",
+          "history_retention": "v1"
+        }
+      },
+      "ConsentRevisionBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "revision",
+          "policy_version"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "policy_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "description": "Exact effective consent revision and server-owned policy version bound into a proposed service delegation.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ConsentRevisionVector": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ConsentRevisionBinding"
+        },
+        "minItems": 1,
+        "maxItems": 6,
+        "uniqueItems": true,
+        "description": "Sorted by scope; at most one entry per scope. The vector must include the request purpose. For AI chat, include ai_chat and every separately approved data purpose represented in context.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "DelegationProtectedHeader": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "alg",
+          "typ",
+          "kid"
+        ],
+        "properties": {
+          "alg": {
+            "const": "RS256"
+          },
+          "typ": {
+            "const": "sakhi-chat-delegation+jwt"
+          },
+          "kid": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          }
+        },
+        "description": "Proposed compact JWS protected header; accept configured active and bounded-overlap previous keys only.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "DelegationClaims": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "iss",
+          "aud",
+          "sub",
+          "act",
+          "scope",
+          "iat",
+          "nbf",
+          "exp",
+          "jti",
+          "purpose",
+          "consent",
+          "request_id",
+          "method",
+          "path",
+          "body_sha256",
+          "idempotency_key"
+        ],
+        "properties": {
+          "iss": {
+            "const": "sakhi-backend"
+          },
+          "aud": {
+            "const": "sakhi-ai-service"
+          },
+          "sub": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Canonical account UUID from verified backend session.",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "act": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sub"
+            ],
+            "properties": {
+              "sub": {
+                "const": "sakhi-backend"
+              }
+            },
+            "description": "Backend actor."
+          },
+          "scope": {
+            "const": "chat:run"
+          },
+          "iat": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nbf": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exp": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "jti": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Unique token ID; UUIDv4.",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "purpose": {
+            "const": "ai_chat"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "method": {
+            "const": "POST"
+          },
+          "path": {
+            "const": "/internal/v1/chat/messages"
+          },
+          "body_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "description": "Proposed RS256 delegation claims; maximum lifetime 60 seconds and five-second clock skew. Bind SHA-256 of exact transmitted body bytes. Reserve jti atomically across workers through exp plus skew.",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-key-rotation": "kid identifies configured key; accept active and bounded-overlap previous keys only; removal revokes immediately."
+      },
+      "PeriodContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start_date",
+          "end_date",
+          "timezone"
+        ],
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "description": "Minimal period context. Null end_date remains ongoing/unknown. No account or record ID is supplied to the model.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "SymptomContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "kind"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cramps",
+              "pain",
+              "mood",
+              "fatigue",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          }
+        },
+        "description": "ADR-010 symptom context. Omitted severity remains unknown; zero is an observed subjective score. Notes and identifiers are excluded. Multiple same-day entries do not imply occurrence order.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "BleedingContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "heavy",
+              "light",
+              "moderate",
+              "spotting",
+              "unknown"
+            ]
+          },
+          "overflow": {
+            "type": "boolean"
+          },
+          "leakage_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "pad",
+              "tampon",
+              "cup",
+              "disc",
+              "other"
+            ]
+          },
+          "product_change_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "observation_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "window_complete": {
+            "type": "boolean"
+          }
+        },
+        "description": "ADR-010 bleeding measures without notes, period links, account IDs or observation IDs. Omitted measures remain unknown; backend validates timezone and completeness before release.",
+        "anyOf": [
+          {
+            "required": [
+              "flow"
+            ]
+          },
+          {
+            "required": [
+              "overflow"
+            ]
+          },
+          {
+            "required": [
+              "leakage_count"
+            ]
+          },
+          {
+            "required": [
+              "product_change_count"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "window_start": [
+            "observation_minutes",
+            "window_complete"
+          ],
+          "observation_minutes": [
+            "window_start",
+            "window_complete"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ],
+          "leakage_count": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ],
+          "product_change_count": [
+            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                },
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "PrivateContextEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "context_version",
+          "as_of_utc",
+          "periods",
+          "symptoms",
+          "bleeding"
+        ],
+        "properties": {
+          "context_version": {
+            "const": "v1"
+          },
+          "as_of_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periods": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/PeriodContext"
+            }
+          },
+          "symptoms": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/SymptomContext"
+            }
+          },
+          "bleeding": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/BleedingContext"
+            }
+          }
+        },
+        "description": "Backend-selected bounded context. Trusted as_of_utc is separate; exclude account IDs, notes, cursors and unrelated fields. Empty arrays mean no supplied records, not zero health observations.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "AuthorizationRecheckRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "lease_id",
+          "conversation_id",
+          "purpose",
+          "consent"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          }
+        },
+        "description": "Recheck session, conversation ownership and current consent before protected reads/writes, response release and every replay.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "AuthorizationRecheckReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "authorized",
+          "cancel_request",
+          "reason"
+        ],
+        "properties": {
+          "authorized": {
+            "type": "boolean"
+          },
+          "cancel_request": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "current",
+              "withdrawn",
+              "revision_stale",
+              "conversation_unavailable",
+              "session_revoked",
+              "unavailable"
+            ]
+          }
+        },
+        "description": "Denied or unavailable recheck cancels provider/tool work and discards output. No health data is returned.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ConversationTurnCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "request_id",
+          "expected_revision",
+          "user_message",
+          "assistant_message"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user_message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "assistant_message": {
+            "$ref": "#/components/schemas/DraftInternalChatReply"
+          }
+        },
+        "description": "Backend-owned atomic append interface. Commit messages and receipt together after current authorization recheck; AI does not persist canonical turns.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "MemoryInterfaceRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "memory_id",
+          "conversation_id",
+          "content",
+          "revision",
+          "provenance",
+          "expires_at"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "direct_user",
+              "generated_summary",
+              "application_metadata"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Backend-owned memory. Derived indexes are purgeable AI-side derivatives; current semantic_memory consent is required.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "GovernedCitation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "source_version",
+          "locator",
+          "content_sha256"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "source_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "content_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "description": "Application-issued citation reference. The model may select only references returned by governed retrieval; it cannot author source metadata, URLs or quotations.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "IntegrationErrorDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unauthenticated",
+              "forbidden",
+              "token_replayed",
+              "consent_stale",
+              "idempotency_conflict",
+              "conversation_unavailable",
+              "result_unavailable",
+              "invalid_input",
+              "rate_limited",
+              "unavailable"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "description": "Sanitized error detail; exclude identifiers, health values, provider text, SQL and token data.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "IntegrationError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/IntegrationErrorDetail"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        "description": "Sanitized internal error envelope; responses are no-store.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "PurgeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purge_id",
+          "subject",
+          "reason"
+        ],
+        "properties": {
+          "purge_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "consent_withdrawn",
+              "user_deletion",
+              "retention_expired",
+              "correction"
+            ]
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "scopes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/IntegrationConsentScope"
+            },
+            "maxItems": 6
+          }
+        },
+        "description": "Backend-issued scoped purge. Does not grant ordinary runtime account-deletion authority.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "PurgeAcknowledgement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purge_id",
+          "service",
+          "status",
+          "acknowledged_at"
+        ],
+        "properties": {
+          "purge_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "service": {
+            "type": "string",
+            "enum": [
+              "backend",
+              "ai"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "pending",
+              "already_absent"
+            ]
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        },
+        "description": "No sensitive counts or payloads. Exact retention deadlines and backup expiry remain pending joint approval.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ReminderPlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "kind",
+          "due_local",
+          "timezone",
+          "opted_in",
+          "consent_revision",
+          "now_utc"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "period",
+              "follow_up",
+              "observation"
+            ]
+          },
+          "due_local": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?$",
+            "description": "Naive local wall time; timezone is supplied separately. DST gaps and folds require an explicit pending policy."
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "opted_in": {
+            "type": "boolean"
+          },
+          "consent_revision": {
+            "$ref": "#/components/schemas/ConsentRevisionBinding"
+          },
+          "quiet_start": {
+            "type": "string",
+            "format": "time"
+          },
+          "quiet_end": {
+            "type": "string",
+            "format": "time"
+          },
+          "now_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Backend supplies trusted now_utc and current consent. Planner is advisory and never delivers notifications.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ReminderPlanReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "status",
+          "reason",
+          "original_due_utc",
+          "send_at_utc"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "deferred",
+              "denied",
+              "expired"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "quiet_hours",
+              "opt_in_required",
+              "consent_withdrawn",
+              "past_due",
+              "ambiguous_local_time",
+              "nonexistent_local_time"
+            ]
+          },
+          "original_due_utc": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "send_at_utc": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "Advisory plan only. Backend validates and owns durable schedule and delivery.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ReminderScheduleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "plan",
+          "consent_revision"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ReminderPlanReply"
+          },
+          "consent_revision": {
+            "$ref": "#/components/schemas/ConsentRevisionBinding"
+          }
+        },
+        "description": "Backend-owned schedule interface; accept only after idempotency and current consent/opt-in rechecks. Delivery channel and copy remain pending.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ReminderScheduleReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "status"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "cancelled",
+              "already_exists",
+              "denied"
+            ]
+          },
+          "scheduled_at_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Synthetic schedule receipt; not evidence of delivery.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "ConversationTurnReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "request_id",
+          "revision",
+          "user_message_id",
+          "assistant_message_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user_message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assistant_message_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "description": "Backend-created receipt for an atomically appended turn; it contains identifiers and revision only.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "MemoryWriteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "content",
+          "provenance"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "direct_user",
+              "generated_summary",
+              "application_metadata"
+            ]
+          }
+        },
+        "description": "Proposed backend-owned memory write. Current semantic_memory authorization is required; model output alone cannot create a direct_user record.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "MemoryInterfacePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/MemoryInterfaceRecord"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "Owner- and conversation-scoped memory page; cursor is opaque and never passed to the model.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "AuthorizationLease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "request_id",
+          "conversation_id",
+          "consent"
+        ],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          }
+        },
+        "description": "Short-lived backend-issued authorization lease. Exact expiry and transport remain pending.",
+        "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "DraftInternalChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "content",
+          "context"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Required backend-owned conversation ID."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "context": {
+            "$ref": "#/components/schemas/PrivateContextEnvelope"
+          }
+        },
+        "description": "Strict stateless AI request. Backend owns and validates conversation ID. No model-supplied identity is accepted. Maximum transmitted body is 32768 bytes; reject over-limit requests before parsing.",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-draft-only": true
+      },
+      "DraftInternalChatReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "message_id",
+          "reply",
+          "status",
+          "proposal",
+          "citations"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "status": {
+            "type": "string",
+            "example": "mock",
+            "enum": [
+              "mock",
+              "answered",
+              "needs_confirmation",
+              "safety",
+              "unavailable"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InternalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/GovernedCitation"
+            }
+          }
+        },
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-draft-only": true
       }
     },
     "responses": {
@@ -6071,7 +8069,259 @@
             }
           }
         }
+      },
+      "IntegrationError401": {
+        "description": "Delegation missing or invalid",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError403": {
+        "description": "Delegation scope or current purpose authorization denied",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError409": {
+        "description": "Replay, stale authorization or idempotency conflict",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError422": {
+        "description": "Malformed or unsupported request",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError429": {
+        "description": "Rate limit exceeded",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError503": {
+        "description": "Authorization, replay store or AI service unavailable",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError410": {
+        "description": "Conversation data or replay result is deleted or expired",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError404": {
+        "description": "Conversation or memory not found or not owned by delegated subject",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
       }
+    }
+  },
+  "x-shared-ai-integration-status": "proposal-pending-joint-approval",
+  "x-proposed-interface-signatures": {
+    "ai_chat": {
+      "owner": "ai",
+      "method": "POST",
+      "path": "/internal/v1/chat/messages",
+      "request": "DraftInternalChatRequest",
+      "response": "DraftInternalChatReply"
+    },
+    "authorization_recheck": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/authorization/recheck",
+      "request": "AuthorizationRecheckRequest",
+      "response": "AuthorizationRecheckReply"
+    },
+    "conversation_turn_commit": {
+      "owner": "platform",
+      "method": "transactional application interface",
+      "request": "ConversationTurnCommit",
+      "response": "ConversationTurnReceipt"
+    },
+    "memory_read": {
+      "owner": "platform",
+      "method": "GET",
+      "path": "/internal/v1/platform/memories",
+      "response": "MemoryInterfacePage"
+    },
+    "memory_write": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/memories",
+      "request": "MemoryWriteRequest",
+      "response": "MemoryInterfaceRecord"
+    },
+    "memory_correct": {
+      "owner": "platform",
+      "method": "PATCH",
+      "path": "/internal/v1/platform/memories/{memory_id}",
+      "request": "MemoryCorrection",
+      "response": "MemoryInterfaceRecord"
+    },
+    "memory_delete": {
+      "owner": "platform",
+      "method": "DELETE",
+      "path": "/internal/v1/platform/memories/{memory_id}",
+      "response": "204"
+    },
+    "purge": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/purges",
+      "request": "PurgeRequest",
+      "response": "PurgeAcknowledgement"
+    },
+    "reminder_plan": {
+      "owner": "ai",
+      "method": "POST",
+      "path": "/internal/v1/reminders/plan",
+      "request": "ReminderPlanRequest",
+      "response": "ReminderPlanReply"
+    },
+    "reminder_schedule": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/reminder-schedules",
+      "request": "ReminderScheduleRequest",
+      "response": "ReminderScheduleReceipt"
     }
   }
 }
