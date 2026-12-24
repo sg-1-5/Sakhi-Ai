@@ -18,6 +18,16 @@ class HistoryAccessLogRedaction(logging.Filter):
                 path = target.split("?", 1)[0]
                 suffix = "/end" if path.split("/")[5:] == ["end"] else ""
                 replacement = f"/api/v1/periods/{{record}}{suffix}"
+            elif isinstance(target, str) and target.startswith(
+                ("/api/v1/symptoms", "/api/v1/bleeding")
+            ):
+                path = target.split("?", 1)[0]
+                kind = "symptoms" if path.startswith("/api/v1/symptoms") else "bleeding"
+                collection = f"/api/v1/{kind}"
+                if path == collection:
+                    replacement = collection
+                elif path.startswith(collection + "/"):
+                    replacement = collection + "/{record}"
             if replacement is not None:
                 redacted = list(args)
                 redacted[2] = replacement

@@ -13,6 +13,7 @@ from app.config import SettingsConfigurationError
 from app.routes_auth import router as auth_router
 from app.routes_consents import router as consents_router
 from app.routes_cycle_history import router as cycle_history_router
+from app.routes_observations import router as observations_router
 from app.routes_periods import router as periods_router
 
 install_history_access_log_redaction()
@@ -21,6 +22,7 @@ app.include_router(auth_router)
 app.include_router(consents_router)
 app.include_router(cycle_history_router)
 app.include_router(periods_router)
+app.include_router(observations_router)
 
 
 @app.exception_handler(DBAPIError)
@@ -85,6 +87,7 @@ async def application_error(_: Request, exception: HTTPException) -> JSONRespons
         401: "Authentication failed.",
         403: "Request denied.",
         409: "Request conflicts with an existing operation.",
+        410: "Result unavailable.",
     }.get(exception.status_code, "Request failed.")
     headers = {"Cache-Control": "no-store"}
     if exception.headers:
