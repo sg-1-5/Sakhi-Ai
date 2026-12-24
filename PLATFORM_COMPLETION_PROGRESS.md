@@ -4,6 +4,7 @@ Branch: `feature/platform-mvp-completion`. Isolated worktree:
 `C:/Users/BIT/Sakhi-Ai/.review-worktrees/platform-mvp-completion`.
 Initial base: `origin/develop` at `8dbbbf0e28e5f38860a32dea4570efacfff00074` (2026-12-23).
 Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #29).
+Final integration base: `origin/develop` at `f8a204bb0f0a8838021c064298819a9de422b4ed` (includes PR #27).
 
 ## Verified starting state
 
@@ -15,8 +16,8 @@ Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #2
   windows, historical links, notes/receipt retention, and AI consent remain
   jointly unresolved. No observation model, migration, or public API is
   authorized from this state.
-- Person 1's combined AI MVP remains on PR #27, outside this worktree. This
-  branch does not import or modify its AI implementation.
+- Person 1's combined AI MVP is merged into `develop`. This branch does not
+  modify its AI implementation or enable real-user AI access.
 
 ## Milestones
 
@@ -39,15 +40,23 @@ Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #2
 - Shared contracts: **4 passed**. Backend Ruff, changed-file formatting and `pip check` passed. Compose configuration and isolated full-stack startup passed. Backend and AI health, six frontend routes and migration revision `20261212_04` were verified.
 - The synthetic Compose containers, network, volume and temporary environment files were removed. The original checkout and all other worktrees remain unchanged. No push, merge or deployment was performed.
 
+## Post-PR #27 integration verification - 2026-12-24
+
+- Branch `774c37d` contains the completed platform work atop merged `origin/develop` `f8a204b`. Feature diff: 19 intended platform/documentation files, no AI-owned or shared-contract files; whitespace check passed.
+- Disposable restricted-role PostgreSQL backend suite: **60 passed, 0 failed, 0 skipped**. Frontend unit tests: **26 passed**. Shared contracts: **4 passed**. TypeScript, ESLint, backend Ruff/formatting, `pip check`, and optimized Next build passed.
+- Isolated `sakhi_mvp_final` Compose migrated to `20261212_04`; PostgreSQL, backend, frontend and merged AI service were healthy. Backend/AI `/health` and AI `/readyz` returned 200, with AI readiness `mode: mock`. Frontend `/`, `/dashboard`, `/chat`, and `/notifications` returned 200. Unsigned internal AI chat returned 401.
+- Authenticated dashboard **15**, calendar **9**, synthetic chat/reminder **6**, and production-build expiry **5** browser steps passed. A synthetic period mutation URL returned 401 and appeared in backend access logs only as `/api/v1/periods/{record}/end`, with no UUID or query string.
+- Only the disposable Compose project's containers, network, volume and synthetic configuration files were removed. No live AI processing, source edit, commit, push, merge or deployment occurred during this verification.
+
 ## Approval dependencies
 
 Both developers must ratify ADR-010 and the observation contract before
 canonical observation persistence or APIs. They must also approve the exact
 AI-processing consent purpose and policy, delegation/key rotation, durable
 replay, tool grants, retention/deletion, and any real-data AI or notification
-processing. Person 1 must finish and merge PR #27 before a shared live AI
-adapter can be integrated. Sprint 3B is now in `develop`; this branch uses it
-without duplicating the implementation.
+processing. PR #27 is merged, but a shared live AI adapter still needs joint
+consent, delegation, retention and tool-grant approval. Sprint 3B is in
+`develop`; this branch uses it without duplicating the implementation.
 
 ## Exact resume instructions
 
