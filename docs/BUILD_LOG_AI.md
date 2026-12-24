@@ -1818,3 +1818,55 @@ No shared DTOs or contracts, backend/frontend files, signer/delegation claims, o
 | `git diff --check` | Passed after this checkpoint documentation was added. |
 
 The synthetic facade is not production authorization. Durable delegation/replay, backend-owned canonical history, persisted memory, contract ratification, clinical review and any real-user processing remain out of scope. No model or dependency was downloaded.
+
+### PR #23/#31 develop integration review · 2026-12-24
+
+Verified cached `origin/develop` at `fb07079` contains merge commits for PR #23
+(`c8a9d90`) and PR #31 (`fb07079`). Preserved orchestration implementation
+`3ee7fdb`. In accordance with the no-merge instruction, develop was not merged
+into the feature branch; its relevant approval records were read from the
+verified cached develop tree.
+
+Approval review confirms ADR-010 ratifies observation semantics and receipt
+behavior only. ADR-011 remains pending separate joint approval. The proposed
+purpose registry, purpose-bound/body-bound delegation claims, shared replay
+store, new platform context/conversation/memory interfaces, purge semantics and
+reminder scheduling therefore remain inactive. The active chat DTO and
+runtime-compatible route are preserved. No Person 2 files or contract files
+were independently edited. Synthetic orchestration remains off the normal HTTP
+path and uses no canonical database.
+
+Added `ai-service/AI_RUNTIME_INTEGRATION.md` with feature coverage, test
+evidence, and explicit combined-service blockers. The existing suite covers
+invalid/expired/replayed tokens and configured key overlap in the existing local
+profile, cross-scope memory access, consent withdrawal races, bounded history,
+ADR-010 observation validation, citation/source withdrawal, provider timeout,
+memory expiry/deletion, planning-only reminder cancellation, and mock-only
+external-call behavior. Exact request-body substitution is not tested because
+the only such binding is in pending ADR-011; legacy request-size/body validation
+does not provide token-to-body binding. No cross-service security claim is
+made.
+
+#### Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`
+
+| Command/check | Actual result |
+|---|---|
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **657 passed** in 6.02 s. |
+| `python -m unittest discover -s contracts -v` from repository root | **5 passed**, including ADR-010 and pending-proposal fixture validation. |
+| Offline demonstrations: agent, analytics, history adapter, conversational memory, Sprint 5C, RAG, symptom analytics | All **7** completed successfully with synthetic inputs. |
+| `python evaluate_rag.py` | Passed using the keyword-only multilingual baseline; no embedding model loaded or downloaded. |
+| `python -m app.final_acceptance_eval` | Passed; 270 synthetic query executions across keyword, deterministic vector and hybrid retrieval, with citation validation. |
+| `python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Formatting: `python -m ruff format --no-cache LANGCHAIN_SPRINT_3B.md app/history_adapter.py`, followed by `python -m ruff format --check --no-cache .` | Formatted the two pre-existing AI-owned files; final check passed with **89 files already formatted**. |
+| `python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed after documentation updates. |
+
+The cached develop tree was reviewed locally; no network fetch or merge was
+performed. After formatting the two AI-owned files, the complete AI suite was
+rerun and still passed (**657 passed** in 6.16 s). Ruff lint, formatting, and
+dependency checks all pass.
+The new docs state the latest merge base and update the older checkpoint's
+pending-ADR-010 wording. No clinical predictions, real-user processing, live
+delivery, push, merge or deployment occurred. Combined PR readiness remains
+blocked on joint ADR-011 approval and actual Person 2 interface implementation
+and integration testing.
