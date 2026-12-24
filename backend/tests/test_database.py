@@ -40,6 +40,7 @@ from app.models import (
     SymptomObservation,
 )
 from app.models import Session as DbSession
+from app.observation_retention import prune_expired_receipts
 
 MIGRATION_URL = os.environ.get("TEST_DATABASE_MIGRATION_URL")
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
@@ -1310,6 +1311,44 @@ def test_consent_lock_timeout_rolls_back_and_recovers_connection_pool(
         lock_session.rollback()
         lock_session.close()
         app.dependency_overrides.clear()
+
+
+def test_expired_observation_receipts_can_be_pruned_with_runtime_role(
+    session: Session,
+) -> None:
+    account = new_account(f"receipt-cleanup-{uuid.uuid4().hex}@example.test")
+    session.add(account)
+    session.flush()
+    now = datetime.now(UTC)
+    for index, age_days in enumerate((9, 8, 1)):
+        committed = now - timedelta(days=age_days)
+        session.add(
+            ObservationReceipt(
+                account_id=account.id,
+                operation="observations.symptoms.create",
+                idempotency_key=f"synthetic-cleanup-{index}",
+                request_fingerprint="a" * 64,
+                state_fingerprint="b" * 64,
+                response_status=201,
+                resource_id=uuid.uuid4(),
+                resource_revision=1,
+                committed_at=committed,
+                expires_at=committed + timedelta(days=7),
+            )
+        )
+    session.commit()
+    assert prune_expired_receipts(session, now=now, batch_size=1) == 1
+    assert prune_expired_receipts(session, now=now, batch_size=1) == 1
+    assert prune_expired_receipts(session, now=now, batch_size=1) == 0
+    remaining = list(
+        session.scalars(
+            select(ObservationReceipt).where(
+                ObservationReceipt.account_id == account.id
+            )
+        )
+    )
+    assert len(remaining) == 1
+    assert remaining[0].idempotency_key == "synthetic-cleanup-2"
 
 
 def test_observation_advisory_timeout_rolls_back_and_recovers(session: Session) -> None:

@@ -23,7 +23,7 @@ Run migrations before using account or period routes; application startup does n
 
 ## Explore
 
-Register with a fabricated `example.test` email and a synthetic password, then sign in. The dashboard lets you create, complete, correct and delete synthetic period records. The calendar displays recorded dates and historical descriptive statistics; it does not predict future periods. Missing history is unknown, and incomplete pagination is labeled.
+Register with a fabricated `example.test` email and a synthetic password, then sign in. The dashboard lets you create, complete, correct and delete synthetic period records. The observation panel records optional symptom severity and flow, overflow, leakage and named-product replacement events. Leave a field blank when it was not observed; choose zero or no only when explicitly reported. Counts and overflow require a complete anchored interval with an offset-bearing start matching the selected IANA time zone. You can correct and delete observations; period linkage is optional and explicit. The calendar displays recorded dates and historical descriptive statistics; it does not predict future periods. Missing history is unknown, and incomplete pagination is labeled.
 
 Open **Reminders demo** in the dashboard navigation. Opt-in is off by default. Turn on preview preferences, choose reminder types, adjust the IANA time zone and quiet-hour fields, then update the preview. Mark a sample item read or cancel it. These settings and items live only in the current page; no notification is delivered or scheduled.
 
