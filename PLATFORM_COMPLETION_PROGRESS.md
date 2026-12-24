@@ -67,3 +67,6 @@ consent, delegation, retention and tool-grant approval. Sprint 3B is in
    Do not merge while this worktree contains uncommitted changes.
 4. Continue only milestones marked pending. Keep blocked capabilities disabled
    until approvals are formally recorded.
+## Final observation integration branch — 2026-12-24
+
+`feature/platform-final-integration` starts at merged `origin/develop` `c8a9d90` with PR #23 and ratified ADR-010. The isolated persistence checkpoint added owner-scoped observation tables, same-owner nullable period links, strict database checks and minimal seven-day receipt storage. Fresh migration, downgrade and reapplication succeeded on the disposable `sakhi_observation_test` database. Two focused restricted-role database tests passed. API, frontend, privacy and full-stack acceptance remain in progress; no real-data AI access is enabled.

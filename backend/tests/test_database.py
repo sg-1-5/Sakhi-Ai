@@ -29,7 +29,16 @@ from app.config import Settings, get_settings
 from app.consents import has_affirmative_consent
 from app.database import get_db
 from app.main import app
-from app.models import Account, ConsentEvent, IdempotencyRecord, Period, Profile
+from app.models import (
+    Account,
+    BleedingObservation,
+    ConsentEvent,
+    IdempotencyRecord,
+    ObservationReceipt,
+    Period,
+    Profile,
+    SymptomObservation,
+)
 from app.models import Session as DbSession
 
 MIGRATION_URL = os.environ.get("TEST_DATABASE_MIGRATION_URL")
@@ -1301,6 +1310,121 @@ def test_consent_lock_timeout_rolls_back_and_recovers_connection_pool(
         lock_session.rollback()
         lock_session.close()
         app.dependency_overrides.clear()
+
+
+def test_observation_constraints_owner_link_and_period_unlink(session: Session) -> None:
+    owner = new_account("obs-owner@example.test")
+    other = new_account("obs-other@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    period = Period(account_id=owner.id, start_date=date(2020, 3, 9), timezone="UTC")
+    session.add(period)
+    session.flush()
+    symptom = SymptomObservation(
+        account_id=owner.id,
+        period_id=period.id,
+        date=date(2020, 3, 9),
+        timezone="UTC",
+        kind="pain",
+        severity=0,
+    )
+    bleeding = BleedingObservation(
+        account_id=owner.id,
+        period_id=period.id,
+        date=date(2020, 3, 9),
+        timezone="UTC",
+        overflow=False,
+        leakage_count=0,
+        product_type="pad",
+        product_change_count=0,
+        window_start=datetime(2020, 3, 9, tzinfo=UTC),
+        observation_minutes=60,
+        window_complete=True,
+    )
+    session.add_all([symptom, bleeding])
+    session.commit()
+    assert symptom.severity == 0
+    assert bleeding.overflow is False and bleeding.leakage_count == 0
+
+    session.add(
+        SymptomObservation(
+            account_id=other.id,
+            period_id=period.id,
+            date=date(2020, 3, 9),
+            timezone="UTC",
+            kind="pain",
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
+    assert session.get(SymptomObservation, symptom.id) is not None
+
+    session.add(
+        BleedingObservation(
+            account_id=owner.id,
+            date=date(2020, 3, 9),
+            timezone="UTC",
+            overflow=False,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
+
+    session.delete(session.get(Period, period.id))
+    session.commit()
+    session.expire_all()
+    assert session.get(SymptomObservation, symptom.id).period_id is None
+    assert session.get(BleedingObservation, bleeding.id).period_id is None
+    assert session.get(BleedingObservation, bleeding.id).account_id == owner.id
+
+
+def test_observation_receipt_privileges_and_ttl(session: Session) -> None:
+    privileges = session.execute(
+        text(
+            "SELECT has_table_privilege(current_user, 'observation_receipts', 'SELECT'), "
+            "has_table_privilege(current_user, 'observation_receipts', 'INSERT'), "
+            "has_table_privilege(current_user, 'observation_receipts', 'UPDATE'), "
+            "has_table_privilege(current_user, 'observation_receipts', 'DELETE')"
+        )
+    ).one()
+    assert privileges == (True, True, False, True)
+    assert "response_body" not in ObservationReceipt.__table__.columns
+    owner = new_account("obs-receipt@example.test")
+    session.add(owner)
+    session.flush()
+    committed = datetime.now(UTC)
+    receipt = ObservationReceipt(
+        account_id=owner.id,
+        operation="observations.symptoms.create",
+        idempotency_key="synthetic-receipt-001",
+        request_fingerprint="a" * 64,
+        state_fingerprint="b" * 64,
+        response_status=201,
+        resource_id=uuid.uuid4(),
+        resource_revision=1,
+        committed_at=committed,
+        expires_at=committed + timedelta(seconds=604800),
+    )
+    session.add(receipt)
+    session.commit()
+    assert session.get(ObservationReceipt, receipt.id) is not None
+    session.add(
+        ObservationReceipt(
+            account_id=owner.id,
+            operation=receipt.operation,
+            idempotency_key=receipt.idempotency_key,
+            request_fingerprint="c" * 64,
+            response_status=201,
+            resource_id=uuid.uuid4(),
+            committed_at=committed,
+            expires_at=committed + timedelta(seconds=604800),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
 
 
 def test_cycle_history_pages_filters_and_current_record(session: Session) -> None:
