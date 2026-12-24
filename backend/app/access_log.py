@@ -1,4 +1,4 @@
-"""Keep private history query strings out of Uvicorn access records."""
+"""Keep health-record selectors out of Uvicorn access records."""
 
 import logging
 
@@ -8,9 +8,19 @@ class HistoryAccessLogRedaction(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3:
             target = args[2]
+            replacement = None
             if isinstance(target, str) and target.startswith("/api/v1/cycles?"):
+                replacement = "/api/v1/cycles"
+            elif isinstance(target, str) and target.startswith("/api/v1/periods?"):
+                replacement = "/api/v1/periods"
+            elif isinstance(target, str) and target.startswith("/api/v1/periods/"):
+                # Hide the identifier even when the path or query is malformed.
+                path = target.split("?", 1)[0]
+                suffix = "/end" if path.split("/")[5:] == ["end"] else ""
+                replacement = f"/api/v1/periods/{{record}}{suffix}"
+            if replacement is not None:
                 redacted = list(args)
-                redacted[2] = "/api/v1/cycles"
+                redacted[2] = replacement
                 record.args = tuple(redacted)
         return True
 

@@ -26,11 +26,11 @@ Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #2
 | Sprint 3B develop integration | Complete | `b3c9b2c` | 21 frontend unit tests passed; no merge conflicts remain. |
 | Sprint 2F observation persistence | Blocked by ADR-010 joint approval | None | No unapproved schema created. |
 | Sprint 2G observation APIs | Blocked by persistence and contract approval | None | No unapproved endpoint created. |
-| Sprint 3C notification preview | Implemented as in-memory synthetic demo | Pending local commit | 26 frontend unit tests; six demo browser steps; 15 authenticated Compose steps passed. |
-| Sprint 3D chat interface | Implemented as in-memory synthetic demo | Pending local commit | Same frontend and browser verification; no AI request or storage. |
-| Sprint 4A platform integration boundary | Pending privacy correction and mock-only preparation | Pending | Pending. |
-| Sprint 4B application acceptance | Pending | Pending | Pending. |
-| Sprint 4C production preparation | Pending | Pending | Pending. |
+| Sprint 3C notification preview | Complete as in-memory synthetic demo | `024c91c` | 26 frontend unit tests; six demo browser steps; 15 authenticated Compose steps passed. |
+| Sprint 3D chat interface | Complete as in-memory synthetic demo | `024c91c` | Same frontend and browser verification; no AI request or storage. |
+| Sprint 4A platform integration boundary | Privacy log correction implemented; live integration blocked | Pending local commit | Five focused access-log regressions passed; unsigned AI call rejected 401. |
+| Sprint 4B application acceptance | Isolated full-stack smoke complete | Pending local commit | Four healthy containers, 15 authenticated, nine calendar, six demo and five expiry browser steps passed. |
+| Sprint 4C production preparation | Local runbook and release gates drafted | Pending local commit | Production deployment and external telemetry remain unverified. |
 
 ## Approval dependencies
 
