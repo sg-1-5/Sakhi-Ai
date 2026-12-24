@@ -1799,3 +1799,22 @@ Addressed the two reproduced findings against the requested reviewed head `67f81
 | `git diff --check` | Passed. |
 
 Deadline behavior was not changed. This Linux run does not replace Person 2's native Windows verification of the six deadline cases. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, commit, push, merge or deployment were changed. The AI-owned changes are ready for PR #27 re-review.
+# Synthetic orchestration checkpoint · 2026-12-24
+
+Started from latest fetched `origin/develop` at `d7c48c5ef28d52c0d7ebe0cbd1280ec180798db5` in isolated worktree branch `feature/ai-final-integration`. Added an injectable, synthetic-only `SyntheticOrchestrator` without wiring it into authenticated HTTP chat. It composes existing current-message safety routing, the typed agent workflow, inference budget/deadline/cancellation, existing RAG and citation/tool governance, cycle/symptom/bleeding analytics, monitoring, reminder planning, and untrusted conversation-memory rendering. Consent revision leases are rechecked before and after provider/tool work; owner and conversation scope are validated. Current-message safety executes before any adapter, so historical urgent text or retrieved evidence cannot change the current route. Reminder planning has no delivery dependency; memory has no write dependency. No canonical observations or real users are processed.
+
+No shared DTOs or contracts, backend/frontend files, signer/delegation claims, or production endpoints were added. Exact remaining integration dependencies are joint approval and ratification of PR #23 observation/consent semantics; backend verified-auth identity and signed, body-bound, replay-protected delegation interface; backend consent revision and withdrawal interface; backend-authorized history/context retrieval; approved persistent conversation-memory scope, retention, deletion and withdrawal behavior; governed source approvals and citation policy; then joint integration/safety review before any route enablement. These independent synthetic orchestration changes do not resolve or preempt those shared decisions.
+
+#### Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`
+
+| Command/check | Actual result |
+|---|---|
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **657 passed** in 5.94 s. |
+| `python -m unittest discover -s contracts -v` from repository root | **4 passed**. Shared contract files were not changed. |
+| Offline demonstrations: `demonstrate_agent.py`, `demonstrate_analytics.py`, `demonstrate_history_adapter.py`, `demonstrate_conversational_memory.py`, `demonstrate_sprint5c.py`, `demonstrate_rag.py`, `demonstrate_symptom_analytics.py` | All **7** exited successfully with synthetic data. |
+| `python -m ruff check .` from `ai-service/` | Passed. |
+| `python -m ruff format --check app/agent_experiment.py app/agent_tools.py app/orchestration.py tests/test_orchestration.py` from `ai-service/` | All **4 changed Python files** already formatted. |
+| `python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed after this checkpoint documentation was added. |
+
+The synthetic facade is not production authorization. Durable delegation/replay, backend-owned canonical history, persisted memory, contract ratification, clinical review and any real-user processing remain out of scope. No model or dependency was downloaded.

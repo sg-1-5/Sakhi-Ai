@@ -1,5 +1,15 @@
 # AI completion progress
 
+## Synthetic orchestration checkpoint · 2026-12-24
+
+Branch `feature/ai-final-integration` starts at latest `origin/develop` commit `d7c48c5ef28d52c0d7ebe0cbd1280ec180798db5`. The independent AI-owned composition in `ai-service/app/orchestration.py` reuses the existing safety router, structured agent, inference deadlines/budget, RAG registry, cycle and symptom analytics, monitoring, reminder planner, and conversation memory renderer. It is synthetic-only and remains unreachable from the authenticated HTTP route. Injectable process-local interfaces cover consent, authorized context, memory, provider inference, and governed retrieval. Current-message safety runs before every adapter; historical content is framed as untrusted, exact owner/conversation scope is checked, and consent is rechecked around inference/tool execution. There are no memory-write or notification-delivery adapters.
+
+Focused orchestration tests cover urgent-first/current-vs-historical routing, conversation isolation, consent withdrawal, forged/withdrawn evidence, missing history, abstention, provider errors/timeouts, disabled tools, and absence of writes or delivery. Full results and commands are recorded in `docs/BUILD_LOG_AI.md`.
+
+Still blocked from real integration: joint approval of PR #23 observation semantics and shared contracts; backend-owned signed/body-bound delegation, key/replay policy and verified identity; backend consent revision/withdrawal and canonical-history interfaces; approved account/conversation memory persistence, retention and purge semantics; source governance approvals; and jointly reviewed enablement/clinical safety. No shared contract, backend, frontend, canonical observation, normal HTTP route, or real-user processing was changed.
+
+## Earlier AI MVP progress
+
 Scope: continue the AI master implementation through Sprint 7C. All data and inference in this worktree remain synthetic/mock-only unless the project owners ratify contracts, policy and approvals. Clinical behavior and real-user data processing remain disabled.
 
 | Sprint | Status in this worktree | Implementation or blocker |

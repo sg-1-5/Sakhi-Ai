@@ -180,6 +180,13 @@ class ToolRegistry:
             raise ValueError("Invalid or duplicate tool registration.")
         self._tools = MappingProxyType(entries)
 
+    @classmethod
+    def combine(cls, *registries: "ToolRegistry") -> "ToolRegistry":
+        """Compose trusted registries without widening any workflow allowlist."""
+        return cls(
+            tuple(tool for registry in registries for tool in registry._tools.values())
+        )
+
     def get(self, name: str) -> ToolSpec | None:
         return self._tools.get(name)
 
@@ -192,7 +199,10 @@ class ToolRegistry:
 
     def render_final(self, observations: list[dict[str, object]]) -> str | None:
         for observation in reversed(observations):
-            tool = self._tools.get(observation["tool"])
+            tool_name = observation.get("tool")
+            if not isinstance(tool_name, str):
+                continue
+            tool = self._tools.get(tool_name)
             if tool is not None and tool.final_renderer is not None:
                 return tool.final_renderer(observation["result"])
         return None
