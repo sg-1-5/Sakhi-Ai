@@ -2119,7 +2119,7 @@
     "/internal/v1/chat/messages": {
       "post": {
         "operationId": "aiChat",
-        "description": "Proposal-only shared integration contract. Backend caller supplies a required backend-owned conversation ID and bounded private context envelope. No runtime integration or real-user processing is enabled.",
+        "description": "Backend caller with delegated account subject. Return typed proposals for backend registration. Confirm only with account-bound proposal ID, stable action key and a backend-issued grant in X-Action-Grant. Phase 1 adapter uses a deterministic reply with no proposal or clinical output.",
         "x-owner": "ai",
         "security": [
           {
@@ -2140,25 +2140,25 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/IntegrationError401"
+            "$ref": "#/components/responses/Error401"
           },
           "403": {
-            "$ref": "#/components/responses/IntegrationError403"
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
             "$ref": "#/components/responses/Error404"
           },
           "409": {
-            "$ref": "#/components/responses/IntegrationError409"
+            "$ref": "#/components/responses/Error409"
           },
           "422": {
-            "$ref": "#/components/responses/IntegrationError422"
+            "$ref": "#/components/responses/Error422"
           },
           "429": {
-            "$ref": "#/components/responses/IntegrationError429"
+            "$ref": "#/components/responses/Error429"
           },
           "503": {
-            "$ref": "#/components/responses/IntegrationError503"
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": [
@@ -2172,6 +2172,18 @@
               "minLength": 16,
               "maxLength": 128
             }
+          },
+          {
+            "name": "X-Action-Grant",
+            "in": "header",
+            "required": false,
+            "description": "Required only when confirming a proposal. Forward to the canonical tool unchanged.",
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 2048,
+              "example": "synthetic-action-grant"
+            }
           }
         ],
         "requestBody": {
@@ -2179,7 +2191,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InternalChatRequest"
+                "$ref": "#/components/schemas/ChatInput"
               }
             }
           }
@@ -2189,33 +2201,37 @@
             "url": "http://127.0.0.1:8001"
           }
         ],
-        "x-contract-status": "proposal-pending-joint-approval",
-        "x-delegation-profile": {
-          "protected_header": "DelegationProtectedHeader",
-          "claims": "DelegationClaims",
-          "request_body_binding": "SHA-256 of exact transmitted bytes",
-          "replay": "atomic cross-worker unique reservation through exp plus clock skew",
-          "key_rotation": "kid with bounded active/previous overlap"
-        },
-        "x-idempotency-profile": {
-          "key_scope": "authenticated account + conversation_id + operation",
-          "fingerprint": "exact validated request including conversation_id and context",
-          "replay_order": "recheck session, conversation ownership, current consent vector, and receipt before returning any result",
-          "same_request_unchanged": "return original success result without rerunning side effects",
-          "changed_fingerprint_or_conversation_revision": "409 idempotency_conflict",
-          "deleted_or_expired_conversation_data": "410 result_unavailable",
-          "receipt_expiry": "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
-          "after_expiry": "new attempt; clients must use a fresh key"
-        },
-        "x-backend-owned-interfaces": {
-          "authorize_and_recheck": "AuthorizationRecheckRequest -> AuthorizationRecheckReply; recheck before reads, writes, response release and replay; cancel work on false/unavailable.",
-          "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; atomic expected-revision transaction after authorization recheck.",
-          "memory_read": "(subject, conversation_id, current consent revision, bounded limit/cursor) -> MemoryInterfacePage.",
-          "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord.",
-          "memory_correct": "memory_id + expected_revision + Idempotency-Key -> MemoryInterfaceRecord.",
-          "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal."
-        },
-        "x-body-limit-bytes": 32768
+        "x-proposed-integration": {
+          "status": "proposal-pending-joint-approval",
+          "request_schema": "DraftInternalChatRequest",
+          "reply_schema": "DraftInternalChatReply",
+          "delegation-profile": {
+            "protected_header": "DelegationProtectedHeader",
+            "claims": "DelegationClaims",
+            "request_body_binding": "SHA-256 of exact transmitted bytes",
+            "replay": "atomic cross-worker unique reservation through exp plus clock skew",
+            "key_rotation": "kid with bounded active/previous overlap"
+          },
+          "idempotency-profile": {
+            "key_scope": "authenticated account + conversation_id + operation",
+            "fingerprint": "exact validated request including conversation_id and context",
+            "replay_order": "recheck session, conversation ownership, current consent vector, and receipt before returning any result",
+            "same_request_unchanged": "return original success result without rerunning side effects",
+            "changed_fingerprint_or_conversation_revision": "409 idempotency_conflict",
+            "deleted_or_expired_conversation_data": "410 result_unavailable",
+            "receipt_expiry": "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
+            "after_expiry": "new attempt; clients must use a fresh key"
+          },
+          "backend-owned-interfaces": {
+            "authorize_and_recheck": "AuthorizationRecheckRequest -> AuthorizationRecheckReply; recheck before reads, writes, response release and replay; cancel work on false/unavailable.",
+            "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; atomic expected-revision transaction after authorization recheck.",
+            "memory_read": "(subject, conversation_id, current consent revision, bounded limit/cursor) -> MemoryInterfacePage.",
+            "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_correct": "memory_id + expected_revision + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal."
+          },
+          "body-limit-bytes": 32768
+        }
       }
     },
     "/internal/v1/chat/conversations": {
@@ -6001,9 +6017,8 @@
           },
           "citations": {
             "type": "array",
-            "maxItems": 8,
             "items": {
-              "$ref": "#/components/schemas/GovernedCitation"
+              "$ref": "#/components/schemas/Citation"
             }
           }
         }
@@ -7082,33 +7097,6 @@
         "description": "Backend-selected bounded context. Trusted as_of_utc is separate; exclude account IDs, notes, cursors and unrelated fields. Empty arrays mean no supplied records, not zero health observations.",
         "x-contract-status": "proposal-pending-joint-approval"
       },
-      "InternalChatRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "conversation_id",
-          "content",
-          "context"
-        ],
-        "properties": {
-          "conversation_id": {
-            "type": "string",
-            "format": "uuid",
-            "example": "00000000-0000-4000-8000-000000000001",
-            "description": "Required backend-owned conversation ID."
-          },
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4000
-          },
-          "context": {
-            "$ref": "#/components/schemas/PrivateContextEnvelope"
-          }
-        },
-        "description": "Strict stateless AI request. Backend owns and validates conversation ID. No model-supplied identity is accepted. Maximum transmitted body is 32768 bytes; reject over-limit requests before parsing.",
-        "x-contract-status": "proposal-pending-joint-approval"
-      },
       "AuthorizationRecheckRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -7206,7 +7194,7 @@
             "maxLength": 4000
           },
           "assistant_message": {
-            "$ref": "#/components/schemas/InternalChatReply"
+            "$ref": "#/components/schemas/DraftInternalChatReply"
           }
         },
         "description": "Backend-owned atomic append interface. Commit messages and receipt together after current authorization recheck; AI does not persist canonical turns.",
@@ -7730,6 +7718,94 @@
         },
         "description": "Short-lived backend-issued authorization lease. Exact expiry and transport remain pending.",
         "x-contract-status": "proposal-pending-joint-approval"
+      },
+      "DraftInternalChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "content",
+          "context"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Required backend-owned conversation ID."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "context": {
+            "$ref": "#/components/schemas/PrivateContextEnvelope"
+          }
+        },
+        "description": "Strict stateless AI request. Backend owns and validates conversation ID. No model-supplied identity is accepted. Maximum transmitted body is 32768 bytes; reject over-limit requests before parsing.",
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-draft-only": true
+      },
+      "DraftInternalChatReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "message_id",
+          "reply",
+          "status",
+          "proposal",
+          "citations"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "status": {
+            "type": "string",
+            "example": "mock",
+            "enum": [
+              "mock",
+              "answered",
+              "needs_confirmation",
+              "safety",
+              "unavailable"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InternalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/GovernedCitation"
+            }
+          }
+        },
+        "x-contract-status": "proposal-pending-joint-approval",
+        "x-draft-only": true
       }
     },
     "responses": {
@@ -8184,8 +8260,8 @@
       "owner": "ai",
       "method": "POST",
       "path": "/internal/v1/chat/messages",
-      "request": "InternalChatRequest",
-      "response": "InternalChatReply"
+      "request": "DraftInternalChatRequest",
+      "response": "DraftInternalChatReply"
     },
     "authorization_recheck": {
       "owner": "platform",

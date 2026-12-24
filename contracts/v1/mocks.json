@@ -671,40 +671,7 @@
     "status": 200,
     "request": {
       "conversation_id": "00000000-0000-4000-8000-000000000001",
-      "content": "Synthetic integration fixture only.",
-      "context": {
-        "context_version": "v1",
-        "as_of_utc": "2030-03-10T00:00:00Z",
-        "periods": [
-          {
-            "start_date": "2030-03-01",
-            "end_date": null,
-            "timezone": "Asia/Kolkata"
-          }
-        ],
-        "symptoms": [
-          {
-            "date": "2030-03-09",
-            "timezone": "Asia/Kolkata",
-            "kind": "pain",
-            "severity": 0
-          }
-        ],
-        "bleeding": [
-          {
-            "date": "2030-03-09",
-            "timezone": "Asia/Kolkata",
-            "flow": "light",
-            "overflow": false,
-            "leakage_count": 0,
-            "product_type": "pad",
-            "product_change_count": 1,
-            "observation_minutes": 720,
-            "window_start": "2030-03-09T09:00:00+05:30",
-            "window_complete": true
-          }
-        ]
-      }
+      "content": "Synthetic sample"
     },
     "response": {
       "conversation_id": "00000000-0000-4000-8000-000000000001",
@@ -712,14 +679,7 @@
       "reply": "Synthetic reply for the development fixture.",
       "status": "mock",
       "proposal": null,
-      "citations": [
-        {
-          "source_id": "synthetic-source-001",
-          "source_version": "v1",
-          "locator": "section-1",
-          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
-        }
-      ]
+      "citations": []
     },
     "header": {
       "Idempotency-Key": "synthetic-operation-001"
@@ -1447,6 +1407,58 @@
         "message": "The result is no longer available."
       },
       "request_id": "00000000-0000-4000-8000-000000000003"
+    },
+    "chat_request": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic integration fixture only.",
+      "context": {
+        "context_version": "v1",
+        "as_of_utc": "2030-03-10T00:00:00Z",
+        "periods": [
+          {
+            "start_date": "2030-03-01",
+            "end_date": null,
+            "timezone": "Asia/Kolkata"
+          }
+        ],
+        "symptoms": [
+          {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "kind": "pain",
+            "severity": 0
+          }
+        ],
+        "bleeding": [
+          {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "flow": "light",
+            "overflow": false,
+            "leakage_count": 0,
+            "product_type": "pad",
+            "product_change_count": 1,
+            "observation_minutes": 720,
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
+          }
+        ]
+      }
+    },
+    "chat_reply": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "message_id": "00000000-0000-4000-8000-000000000001",
+      "reply": "Synthetic reply for the development fixture.",
+      "status": "mock",
+      "proposal": null,
+      "citations": [
+        {
+          "source_id": "synthetic-source-001",
+          "source_version": "v1",
+          "locator": "section-1",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ]
     }
   },
   "platformAuthorizationRecheck": {

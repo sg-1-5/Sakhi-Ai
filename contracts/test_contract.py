@@ -121,8 +121,14 @@ class ContractFixturesTest(unittest.TestCase):
             )
             if status in ("429", "503"):
                 self.assertIn("Retry-After", response["headers"])
-        self.assertIn("append_turn", chat["x-backend-owned-interfaces"])
-        self.assertIn("memory_delete", chat["x-backend-owned-interfaces"])
+        self.assertIn(
+            "append_turn",
+            chat["x-proposed-integration"]["backend-owned-interfaces"],
+        )
+        self.assertIn(
+            "memory_delete",
+            chat["x-proposed-integration"]["backend-owned-interfaces"],
+        )
         proposed_ids = {
             "platformAuthorizationRecheck",
             "platformConversationTurnAppend",
@@ -154,14 +160,21 @@ class ContractFixturesTest(unittest.TestCase):
                     response["headers"]["Cache-Control"]["schema"]["enum"],
                     ["no-store"],
                 )
-        self.assertEqual(chat["x-contract-status"], "proposal-pending-joint-approval")
+        self.assertEqual(
+            chat["x-proposed-integration"]["status"],
+            "proposal-pending-joint-approval",
+        )
         self.assertEqual(
             chat["requestBody"]["content"]["application/json"]["schema"],
-            {"$ref": "#/components/schemas/InternalChatRequest"},
+            {"$ref": "#/components/schemas/ChatInput"},
         )
-        self.assertNotIn("X-Action-Grant", {p["name"] for p in chat["parameters"]})
+        self.assertIn("X-Action-Grant", {p["name"] for p in chat["parameters"]})
         self.assertEqual(
-            chat["x-idempotency-profile"]["receipt_expiry"],
+            chat["responses"]["200"]["content"]["application/json"]["schema"],
+            {"$ref": "#/components/schemas/InternalChatReply"},
+        )
+        self.assertEqual(
+            chat["x-proposed-integration"]["idempotency-profile"]["receipt_expiry"],
             "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
         )
         self.assertEqual(
@@ -188,7 +201,7 @@ class ContractFixturesTest(unittest.TestCase):
             schemas["DelegationClaims"]["properties"]["purpose"]["const"],
             "ai_chat",
         )
-        self.assertEqual(chat["x-body-limit-bytes"], 32768)
+        self.assertEqual(chat["x-proposed-integration"]["body-limit-bytes"], 32768)
         self.assertEqual(
             schemas["PrivateContextEnvelope"]["properties"]["periods"]["maxItems"],
             12,
@@ -211,16 +224,16 @@ class ContractFixturesTest(unittest.TestCase):
                         "legacy-synthetic-ai-interface-not-shared-persistence",
                     )
 
+        self.assertTrue(schemas["DraftInternalChatRequest"]["x-draft-only"])
+        self.assertTrue(schemas["DraftInternalChatReply"]["x-draft-only"])
         self.validate_schema(
-            schemas["InternalChatRequest"], MOCKS["aiChat"]["request"]
+            schemas["DraftInternalChatRequest"], proposal["chat_request"]
         )
+        self.validate_schema(schemas["DraftInternalChatReply"], proposal["chat_reply"])
         self.validate_schema(
-            schemas["InternalChatReply"], MOCKS["aiChat"]["response"]
+            schemas["PrivateContextEnvelope"], proposal["chat_request"]["context"]
         )
-        self.validate_schema(
-            schemas["PrivateContextEnvelope"], MOCKS["aiChat"]["request"]["context"]
-        )
-        bad_context = dict(MOCKS["aiChat"]["request"]["context"])
+        bad_context = dict(proposal["chat_request"]["context"])
         bad_context["bleeding"] = [
             {
                 "date": "2030-03-09",
@@ -230,7 +243,7 @@ class ContractFixturesTest(unittest.TestCase):
         ]
         with self.assertRaises(ValidationError):
             self.validate_schema(schemas["PrivateContextEnvelope"], bad_context)
-        oversized = dict(MOCKS["aiChat"]["request"]["context"])
+        oversized = dict(proposal["chat_request"]["context"])
         oversized["periods"] = oversized["periods"] * 13
         with self.assertRaises(ValidationError):
             self.validate_schema(schemas["PrivateContextEnvelope"], oversized)
