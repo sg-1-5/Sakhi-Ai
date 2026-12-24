@@ -218,10 +218,10 @@ try {
     await page.getByText("8 on this page").waitFor();
     await page.getByText("Ongoing · end date not recorded").waitFor();
     await page.getByRole("button", { name: "Next →" }).click();
-    await page.getByText("Page 2").waitFor();
+    await page.getByRole("region", { name: "Period records" }).getByText("Page 2", { exact: true }).waitFor();
     await page.getByText("1 on this page").waitFor();
     await page.getByRole("button", { name: "← Previous" }).click();
-    await page.getByText("Page 1").waitFor();
+    await page.getByRole("region", { name: "Period records" }).getByText("Page 1", { exact: true }).waitFor();
     const storage = await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, cacheNames: await caches.keys() }));
     assert.deepEqual(storage, { local: 0, session: 0, cacheNames: [] });
   });

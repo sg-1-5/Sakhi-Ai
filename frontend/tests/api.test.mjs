@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import {
   ApiError, currentSession, deletePeriod, historyQuery,
   login, logout, correctPeriod, requestApi, startPeriod,
+  observationQuery, observationHistory, createObservation, correctObservation, deleteObservation,
 } from "../lib/api.ts";
 import config from "../next.config.ts";
 
@@ -103,6 +104,52 @@ test("Docker build context includes the imported API client", () => {
 test("history cursor and filters stay in a same-origin query", () => {
   const path = historyQuery(8, "opaque-cursor", "2020-01-01", "2020-12-31");
   assert.equal(path, "/api/v1/cycles?limit=8&cursor=opaque-cursor&from_date=2020-01-01&through_date=2020-12-31");
+});
+
+test("observation history is bounded and forwards cancellation", async () => {
+  const controller = new AbortController();
+  let captured;
+  globalThis.fetch = async (path, options) => {
+    captured = { path, options };
+    return Response.json({ items: [], next_cursor: null });
+  };
+  assert.equal(observationQuery("symptoms", 8, "opaque"), "/api/v1/symptoms?limit=8&cursor=opaque");
+  await observationHistory("symptoms", 8, "opaque", controller.signal);
+  assert.equal(captured.path, "/api/v1/symptoms?limit=8&cursor=opaque");
+  assert.equal(captured.options.signal, controller.signal);
+  assert.equal(captured.options.credentials, "same-origin");
+  assert.equal(captured.options.cache, "no-store");
+});
+
+test("observation creation, correction and deletion carry session protections", async () => {
+  const calls = [];
+  globalThis.fetch = async (path, options) => {
+    calls.push({ path, options });
+    if (options.method === "DELETE") return new Response(null, { status: 204 });
+    return Response.json({ id: "synthetic-id", observation: { date: "2026-12-01", timezone: "UTC", kind: "cramps", severity: 0, period_id: null }, revision: 2 });
+  };
+  const input = { date: "2026-12-01", timezone: "UTC", kind: "cramps", severity: 0 };
+  await createObservation("symptoms", input, "csrf", "synthetic-key-12345");
+  const item = { id: "synthetic-id", observation: input, revision: 1 };
+  await correctObservation("symptoms", item, input, "csrf", "synthetic-key-67890");
+  await deleteObservation("symptoms", item, "csrf", "synthetic-key-98765");
+  assert.equal(calls.length, 3);
+  assert.deepEqual(JSON.parse(calls[0].options.body), input);
+  assert.equal(calls[0].options.headers.get("Idempotency-Key"), "synthetic-key-12345");
+  assert.equal(calls[0].options.headers.get("X-CSRF-Token"), "csrf");
+  assert.equal(JSON.parse(calls[1].options.body).expected_revision, 1);
+  assert.equal(calls[2].options.headers.get("If-Match"), '"1"');
+  assert.equal(calls[2].options.method, "DELETE");
+  assert.ok(calls.every(call => call.options.credentials === "same-origin" && call.options.cache === "no-store"));
+});
+
+test("observation replay-unavailable errors do not reflect server details", async () => {
+  globalThis.fetch = async () => Response.json({ error: { message: "private health data" } }, { status: 410 });
+  await assert.rejects(createObservation("symptoms", { date: "2026-12-01", timezone: "UTC", kind: "cramps" }, "csrf", "synthetic-key-12345"), error => {
+    assert.equal(error.status, 410);
+    assert.equal(error.message.includes("private health data"), false);
+    return true;
+  });
 });
 
 test("session and history requests forward cancellation signals", async () => {

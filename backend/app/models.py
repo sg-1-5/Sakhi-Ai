@@ -2,10 +2,12 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -27,7 +29,10 @@ class Timestamped:
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 
@@ -42,11 +47,15 @@ class Account(Timestamped, Base):
     profile: Mapped["Profile | None"] = relationship(
         back_populates="account", uselist=False, passive_deletes="all"
     )
-    sessions: Mapped[list["Session"]] = relationship(back_populates="account", passive_deletes="all")
+    sessions: Mapped[list["Session"]] = relationship(
+        back_populates="account", passive_deletes="all"
+    )
     consent_events: Mapped[list["ConsentEvent"]] = relationship(
         back_populates="account", passive_deletes="all"
     )
-    periods: Mapped[list["Period"]] = relationship(back_populates="account", passive_deletes="all")
+    periods: Mapped[list["Period"]] = relationship(
+        back_populates="account", passive_deletes="all"
+    )
 
     __table_args__ = (
         CheckConstraint("email = lower(email)", name="ck_accounts_email_normalized"),
@@ -66,7 +75,9 @@ class Profile(Timestamped, Base):
     account: Mapped[Account] = relationship(back_populates="profile")
 
     __table_args__ = (
-        CheckConstraint("length(trim(display_name)) > 0", name="ck_profiles_display_name"),
+        CheckConstraint(
+            "length(trim(display_name)) > 0", name="ck_profiles_display_name"
+        ),
         CheckConstraint("length(trim(timezone)) > 0", name="ck_profiles_timezone"),
         CheckConstraint("locale IN ('en', 'hi', 'hi-Latn')", name="ck_profiles_locale"),
     )
@@ -81,7 +92,9 @@ class Session(Timestamped, Base):
     )
     token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     csrf_token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     account: Mapped[Account] = relationship(back_populates="sessions")
@@ -99,7 +112,9 @@ class ConsentEvent(Base):
     scope: Mapped[str] = mapped_column(String(64), nullable=False)
     granted: Mapped[bool] = mapped_column(nullable=False)
     policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -111,9 +126,16 @@ class ConsentEvent(Base):
             "scope IN ('semantic_memory', 'reminders', 'history_retention')",
             name="ck_consent_events_scope",
         ),
-        CheckConstraint("length(trim(policy_version)) > 0", name="ck_consent_events_policy_version"),
+        CheckConstraint(
+            "length(trim(policy_version)) > 0", name="ck_consent_events_policy_version"
+        ),
         CheckConstraint("revision >= 1", name="ck_consent_events_revision"),
-        Index("ix_consent_events_account_scope_created", "account_id", "scope", "created_at"),
+        Index(
+            "ix_consent_events_account_scope_created",
+            "account_id",
+            "scope",
+            "created_at",
+        ),
     )
 
 
@@ -127,14 +149,24 @@ class Period(Timestamped, Base):
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
-    source: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'manual'"))
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'manual'")
+    )
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
 
     account: Mapped[Account] = relationship(back_populates="periods")
 
     __table_args__ = (
-        UniqueConstraint("account_id", "start_date", name="uq_periods_account_start_date"),
-        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_periods_end_not_before_start"),
+        UniqueConstraint("account_id", "id", name="uq_periods_account_id"),
+        UniqueConstraint(
+            "account_id", "start_date", name="uq_periods_account_start_date"
+        ),
+        CheckConstraint(
+            "end_date IS NULL OR end_date >= start_date",
+            name="ck_periods_end_not_before_start",
+        ),
         CheckConstraint("length(trim(timezone)) > 0", name="ck_periods_timezone"),
         CheckConstraint(
             "source IN ('manual', 'confirmed_chat', 'import')", name="ck_periods_source"
@@ -143,10 +175,175 @@ class Period(Timestamped, Base):
         Index("ix_periods_account_start_date", "account_id", "start_date"),
         ExcludeConstraint(
             ("account_id", "="),
-            (text("daterange(start_date, COALESCE(end_date, 'infinity'::date), '[]')"), "&&"),
+            (
+                text(
+                    "daterange(start_date, COALESCE(end_date, 'infinity'::date), '[]')"
+                ),
+                "&&",
+            ),
             name="ex_periods_no_overlap",
             using="gist",
         ),
+    )
+
+
+class SymptomObservation(Timestamped, Base):
+    __tablename__ = "symptom_observations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    period_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'manual'")
+    )
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "period_id"],
+            ["periods.account_id", "periods.id"],
+            ondelete="SET NULL (period_id)",
+            name="fk_symptoms_owned_period",
+        ),
+        CheckConstraint(
+            "kind IN ('cramps', 'pain', 'mood', 'fatigue', 'other')",
+            name="ck_symptoms_kind",
+        ),
+        CheckConstraint(
+            "severity IS NULL OR severity BETWEEN 0 AND 10", name="ck_symptoms_severity"
+        ),
+        CheckConstraint("revision >= 1", name="ck_symptoms_revision"),
+        CheckConstraint("length(trim(timezone)) > 0", name="ck_symptoms_timezone"),
+        CheckConstraint(
+            "source IN ('manual', 'confirmed_chat', 'import')",
+            name="ck_symptoms_source",
+        ),
+        Index("ix_symptoms_owner_history", "account_id", "date", "id"),
+    )
+
+
+class BleedingObservation(Timestamped, Base):
+    __tablename__ = "bleeding_observations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    period_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    flow: Mapped[str | None] = mapped_column(String(16))
+    overflow: Mapped[bool | None] = mapped_column(Boolean)
+    leakage_count: Mapped[int | None] = mapped_column(Integer)
+    product_type: Mapped[str | None] = mapped_column(String(16))
+    product_change_count: Mapped[int | None] = mapped_column(Integer)
+    window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observation_minutes: Mapped[int | None] = mapped_column(Integer)
+    window_complete: Mapped[bool | None] = mapped_column(Boolean)
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'manual'")
+    )
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "period_id"],
+            ["periods.account_id", "periods.id"],
+            ondelete="SET NULL (period_id)",
+            name="fk_bleeding_owned_period",
+        ),
+        CheckConstraint(
+            "flow IS NOT NULL OR overflow IS NOT NULL OR leakage_count IS NOT NULL OR product_change_count IS NOT NULL",
+            name="ck_bleeding_measure",
+        ),
+        CheckConstraint(
+            "flow IS NULL OR flow IN ('heavy', 'light', 'moderate', 'spotting', 'unknown')",
+            name="ck_bleeding_flow",
+        ),
+        CheckConstraint(
+            "product_type IS NULL OR product_type IN ('pad', 'tampon', 'cup', 'disc', 'other')",
+            name="ck_bleeding_product",
+        ),
+        CheckConstraint(
+            "leakage_count IS NULL OR leakage_count BETWEEN 0 AND 100",
+            name="ck_bleeding_leakage",
+        ),
+        CheckConstraint(
+            "product_change_count IS NULL OR product_change_count BETWEEN 0 AND 100",
+            name="ck_bleeding_changes",
+        ),
+        CheckConstraint(
+            "observation_minutes IS NULL OR observation_minutes BETWEEN 1 AND 1440",
+            name="ck_bleeding_minutes",
+        ),
+        CheckConstraint(
+            "(window_start IS NULL AND observation_minutes IS NULL AND window_complete IS NULL) OR (window_start IS NOT NULL AND observation_minutes IS NOT NULL AND window_complete IS NOT NULL)",
+            name="ck_bleeding_window_together",
+        ),
+        CheckConstraint(
+            "(overflow IS NULL AND leakage_count IS NULL AND product_change_count IS NULL) OR (window_start IS NOT NULL AND observation_minutes IS NOT NULL AND window_complete IS TRUE)",
+            name="ck_bleeding_complete_measures",
+        ),
+        CheckConstraint(
+            "product_change_count IS NULL OR product_type IN ('pad', 'tampon', 'cup', 'disc')",
+            name="ck_bleeding_named_product_count",
+        ),
+        CheckConstraint("revision >= 1", name="ck_bleeding_revision"),
+        CheckConstraint("length(trim(timezone)) > 0", name="ck_bleeding_timezone"),
+        CheckConstraint(
+            "source IN ('manual', 'confirmed_chat', 'import')",
+            name="ck_bleeding_source",
+        ),
+        Index("ix_bleeding_owner_history", "account_id", "date", "window_start", "id"),
+    )
+
+
+class ObservationReceipt(Base):
+    __tablename__ = "observation_receipts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    operation: Mapped[str] = mapped_column(String(160), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    state_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    resource_revision: Mapped[int | None] = mapped_column(Integer)
+    committed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "account_id",
+            "operation",
+            "idempotency_key",
+            name="uq_observation_receipt_key",
+        ),
+        CheckConstraint(
+            "response_status IN (200, 201, 204)", name="ck_observation_receipt_status"
+        ),
+        CheckConstraint(
+            "expires_at = committed_at + interval '604800 seconds'",
+            name="ck_observation_receipt_ttl",
+        ),
+        Index("ix_observation_receipt_expiry", "expires_at"),
     )
 
 
@@ -167,7 +364,12 @@ class IdempotencyRecord(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("account_id", "operation", "idempotency_key", name="uq_idempotency_scope_key"),
+        UniqueConstraint(
+            "account_id",
+            "operation",
+            "idempotency_key",
+            name="uq_idempotency_scope_key",
+        ),
         Index(
             "uq_idempotency_registration_key",
             "operation",
