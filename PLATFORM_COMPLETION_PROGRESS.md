@@ -28,9 +28,16 @@ Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #2
 | Sprint 2G observation APIs | Blocked by persistence and contract approval | None | No unapproved endpoint created. |
 | Sprint 3C notification preview | Complete as in-memory synthetic demo | `024c91c` | 26 frontend unit tests; six demo browser steps; 15 authenticated Compose steps passed. |
 | Sprint 3D chat interface | Complete as in-memory synthetic demo | `024c91c` | Same frontend and browser verification; no AI request or storage. |
-| Sprint 4A platform integration boundary | Privacy log correction implemented; live integration blocked | Pending local commit | Five focused access-log regressions passed; unsigned AI call rejected 401. |
-| Sprint 4B application acceptance | Isolated full-stack smoke complete | Pending local commit | Four healthy containers, 15 authenticated, nine calendar, six demo and five expiry browser steps passed. |
-| Sprint 4C production preparation | Local runbook and release gates drafted | Pending local commit | Production deployment and external telemetry remain unverified. |
+| Sprint 4A platform integration boundary | Privacy log correction complete; live integration blocked | `4d1e7c8` | Five focused access-log regressions passed; unsigned AI call rejected 401. |
+| Sprint 4B application acceptance | Isolated full-stack smoke complete | `4d1e7c8` | Four healthy containers, 15 authenticated, nine calendar, six demo and five expiry browser steps passed. |
+| Sprint 4C production preparation | Local runbook and release gates drafted | `4d1e7c8` | Production deployment and external telemetry remain unverified. |
+
+## Final local verification
+
+- Restricted-role PostgreSQL backend: **60 passed, 0 failed, 0 skipped** after the last source edit. The disposable database also exercised migration upgrade and downgrade regressions.
+- Frontend unit: **26 passed**. Browser: **15** authenticated Compose steps, **9** calendar steps, **6** demo steps and **5** focused expiry steps passed. TypeScript, ESLint and production Next build passed.
+- Shared contracts: **4 passed**. Backend Ruff, changed-file formatting and `pip check` passed. Compose configuration and isolated full-stack startup passed. Backend and AI health, six frontend routes and migration revision `20261212_04` were verified.
+- The synthetic Compose containers, network, volume and temporary environment files were removed. The original checkout and all other worktrees remain unchanged. No push, merge or deployment was performed.
 
 ## Approval dependencies
 
