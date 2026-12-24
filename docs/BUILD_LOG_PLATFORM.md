@@ -672,3 +672,19 @@ An initial Compose browser run through `127.0.0.1` could not hydrate the dashboa
 ## Platform MVP completion workspace audit - 2026-12-23
 
 Created isolated `feature/platform-mvp-completion` at `origin/develop` `8dbbbf0`; the original cycle-history checkout and all existing worktrees remained unchanged. The first fetch found that PR #28 merged Sprint 3B at `7f638bb` into `main` while `develop` remained at `8dbbbf0`. A later fetch confirmed corrective PR #29 merged the same calendar head into `develop` at `205fece`. This branch integrated `origin/develop`, preserving the incoming Sprint 3B implementation and its full build-log history. ADR-010 remains proposal only, so symptom/bleeding persistence and APIs are blocked pending explicit joint approval of product, retention, link and consent semantics. AI MVP PR #27 remains separate and unmerged. `PLATFORM_COMPLETION_PROGRESS.md` records milestones and exact resume steps. No database, notification transport, real-data AI route or deployment was enabled in this audit.
+
+## Sprint 3C and 3D synthetic frontend previews - 2026-12-23
+
+Added authenticated reminder and chat demonstration pages to the merged dashboard navigation. Both reuse the verified session, redirect on expiry or account switch, and keep preview state only in React memory. Reminder opt-in defaults off; preview types, IANA zone, quiet hours, read/unread and cancellation are local UI state with no scheduler or transport. Chat replies are fixed English, Hindi or Hinglish abstentions with no fabricated citations. No browser request reaches the AI service. AI-processing consent and real notification delivery remain disabled pending joint approval.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | 26 passed: 11 API/client, 10 calendar and 5 preview unit tests; 0 failed, 0 skipped. |
+| `npm run typecheck`, `npm run lint` | Passed; final lint had 0 errors and 0 warnings. |
+| `npm run build` | Passed after the sandbox blocked Next's child TypeScript worker (`spawn EPERM`); the allowed rerun generated `/chat` and `/notifications` alongside existing routes. |
+| `npm run test:demo-e2e` against production Next | 6 browser steps passed, 0 failed: unauthenticated redirect, opt-in/cancellation, multilingual abstention/clear, mobile accessibility/storage, expiry and account switch. The sandbox first blocked Chrome launch; the allowed rerun passed. |
+| `npm run test:e2e` against isolated Compose | 15 browser steps passed, 0 failed, including synthetic registration/login, real-session navigation through both preview pages, period flows, CSRF/Origin, expiry, logout and account isolation. |
+| `npm run test:calendar-e2e` against isolated Compose | 9 passed, 0 failed after two test assertions were adjusted to allow Next development-mode duplicate initial requests while still bounding pages and requiring old-account cursor cancellation. |
+| `npm run test:expiry-e2e` against production Next | 5 passed, 0 failed. The initial fixed 2.5-second expiry could redirect before history rendered on this machine; the test now accepts that safe early redirect and separately verifies visible history is cleared after a bounded 5-second reload expiry. |
+
+The browser previews used synthetic responses only and automated WCAG A/AA checks at mobile width found no violations. Real notification delivery, actual AI chat, persistent preview preferences, external telemetry review and production HTTPS-cookie verification remain outside this milestone. The calendar and expiry browser assertions were test-only changes; their production components were preserved.

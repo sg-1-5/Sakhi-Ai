@@ -23,10 +23,11 @@ Integrated develop: `205fece9b5fa12c1e07d527beb4660b7ebbc3e4c` (corrective PR #2
 | Milestone | Status | Commit | Verification |
 | --- | --- | --- | --- |
 | Workspace and approval audit | Complete | `eb81559` | Remote, worktree, and corrected Sprint 3B merge verified. |
+| Sprint 3B develop integration | Complete | `b3c9b2c` | 21 frontend unit tests passed; no merge conflicts remain. |
 | Sprint 2F observation persistence | Blocked by ADR-010 joint approval | None | No unapproved schema created. |
 | Sprint 2G observation APIs | Blocked by persistence and contract approval | None | No unapproved endpoint created. |
-| Sprint 3C notification preview | Pending typed synthetic mock | Pending | Pending. |
-| Sprint 3D chat interface | Pending typed synthetic mock | Pending | Pending. |
+| Sprint 3C notification preview | Implemented as in-memory synthetic demo | Pending local commit | 26 frontend unit tests; six demo browser steps; 15 authenticated Compose steps passed. |
+| Sprint 3D chat interface | Implemented as in-memory synthetic demo | Pending local commit | Same frontend and browser verification; no AI request or storage. |
 | Sprint 4A platform integration boundary | Pending privacy correction and mock-only preparation | Pending | Pending. |
 | Sprint 4B application acceptance | Pending | Pending | Pending. |
 | Sprint 4C production preparation | Pending | Pending | Pending. |

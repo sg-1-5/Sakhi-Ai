@@ -88,6 +88,19 @@ try {
     assert.equal(cookie.secure, false); // This test backend is local development only.
     await page.getByRole("heading", { name: "No records here yet" }).waitFor();
   });
+  await step("real session opens synthetic reminder and chat previews", async () => {
+    await page.getByRole("link", { name: /Reminders demo/ }).click();
+    await page.waitForURL("**/notifications");
+    await page.getByRole("heading", { name: "Reminder preferences" }).waitFor();
+    await page.getByRole("link", { name: /Chat demo/ }).click();
+    await page.waitForURL("**/chat");
+    await page.getByLabel("Your message").fill("What can this preview do?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByText(/I cannot review your records/).waitFor();
+    await page.getByRole("link", { name: /Dashboard/ }).click();
+    await page.waitForURL("**/dashboard");
+    await page.getByRole("heading", { name: "Cycle history" }).waitFor();
+  });
   await step("loading, empty and browser-storage states", async () => {
     await page.route("**/api/v1/cycles**", async route => {
       await new Promise(resolve => setTimeout(resolve, 350));
