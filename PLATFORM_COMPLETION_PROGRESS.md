@@ -72,3 +72,8 @@ consent, delegation, retention and tool-grant approval. Sprint 3B is in
 `feature/platform-final-integration` starts at merged `origin/develop` `c8a9d90` with PR #23 and ratified ADR-010. The isolated persistence checkpoint added owner-scoped observation tables, same-owner nullable period links, strict database checks and minimal seven-day receipt storage. Fresh migration, downgrade and reapplication succeeded on the disposable `sakhi_observation_test` database. Two focused restricted-role database tests passed. API, frontend, privacy and full-stack acceptance remain in progress; no real-data AI access is enabled.
 
 The authenticated API checkpoint adds contract-defined symptom and bleeding CRUD, owner-scoped encrypted pagination, strict observation validation and durable seven-day replay. The final restricted-role backend suite passed 72/72 and shared contracts passed 4/4. Frontend and full-stack acceptance remain in progress.
+
+
+## Observation frontend checkpoint ? 2026-12-24
+
+The isolated final-integration worktree now includes authenticated symptom/bleeding forms and owner-scoped history. Frontend unit tests passed 29/29, TypeScript/ESLint/optimized build passed, and Chrome acceptance passed 8 observation, 15 dashboard, 9 calendar, 5 expiry and 6 synthetic preview steps. The `sakhi_obs_final` stack was healthy with Alembic revision `20261224_05`. Seven-day receipt physical cleanup, final privacy/operations docs and final integration checks remain in progress. All AI access to canonical observations remains disabled.

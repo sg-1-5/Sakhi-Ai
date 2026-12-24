@@ -9,6 +9,11 @@ export type Period = {
   revision: number;
 };
 export type CyclePage = { items: Period[]; next_cursor: string | null };
+export type SymptomInput = { date: string; timezone: string; kind: "cramps" | "pain" | "mood" | "fatigue" | "other"; severity?: number; period_id?: string | null };
+export type BleedingInput = { date: string; timezone: string; period_id?: string | null; flow?: "heavy" | "light" | "moderate" | "spotting" | "unknown"; overflow?: boolean; leakage_count?: number; product_type?: "pad" | "tampon" | "cup" | "disc" | "other"; product_change_count?: number; window_start?: string; observation_minutes?: number; window_complete?: boolean };
+export type Observation<T> = { id: string; observation: T & { period_id: string | null }; source: string; revision: number };
+export type ObservationPage<T> = { items: Observation<T>[]; next_cursor: string | null };
+export type ObservationKind = "symptoms" | "bleeding";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -17,6 +22,7 @@ export class ApiError extends Error {
       status === 401 ? "Your session has ended. Please sign in again." :
       status === 403 ? "This request was denied. Please refresh and try again." :
       status === 409 ? "This record changed. Refresh your history before trying again." :
+      status === 410 ? "This earlier result is no longer available. Refresh your history." :
       status === 422 ? "Please check the information you entered." :
       status === 429 ? "Too many requests. Please wait before trying again." :
       status === 503 ? "The service is temporarily unavailable. Please try again." :
@@ -108,3 +114,17 @@ export const deletePeriod = (period: Period, csrf: string, key: string) =>
   requestApi<void>(`/api/v1/periods/${encodeURIComponent(period.id)}`, {
     method: "DELETE", csrf, idempotencyKey: key, ifMatch: period.revision,
   });
+
+export function observationQuery(kind: ObservationKind, limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
+  return `/api/v1/${kind}?${query.toString()}`;
+}
+export const observationHistory = <T>(kind: ObservationKind, limit: number, cursor?: string, signal?: AbortSignal) =>
+  requestApi<ObservationPage<T>>(observationQuery(kind, limit, cursor), { signal });
+export const createObservation = <T extends SymptomInput | BleedingInput>(kind: ObservationKind, input: T, csrf: string, key: string, signal?: AbortSignal) =>
+  requestApi<Observation<T>>(`/api/v1/${kind}`, { method: "POST", body: input, csrf, idempotencyKey: key, signal });
+export const correctObservation = <T extends SymptomInput | BleedingInput>(kind: ObservationKind, item: Observation<T>, input: T, csrf: string, key: string, signal?: AbortSignal) =>
+  requestApi<Observation<T>>(`/api/v1/${kind}/${encodeURIComponent(item.id)}`, { method: "PUT", body: { ...input, expected_revision: item.revision }, csrf, idempotencyKey: key, signal });
+export const deleteObservation = <T>(kind: ObservationKind, item: Observation<T>, csrf: string, key: string, signal?: AbortSignal) =>
+  requestApi<void>(`/api/v1/${kind}/${encodeURIComponent(item.id)}`, { method: "DELETE", csrf, idempotencyKey: key, ifMatch: item.revision, signal });
