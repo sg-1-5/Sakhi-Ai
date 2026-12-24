@@ -25,7 +25,8 @@ class ContractFixturesTest(unittest.TestCase):
 
     def test_each_operation_has_a_schema_valid_fixture(self):
         self.assertEqual(
-            set(OPERATIONS), set(MOCKS) - {"_errors", "_observation_errors", "_integration"}
+            set(OPERATIONS),
+            set(MOCKS) - {"_errors", "_observation_errors", "_integration"},
         )
         for name, operation in OPERATIONS.items():
             with self.subTest(operation=name):
@@ -81,16 +82,26 @@ class ContractFixturesTest(unittest.TestCase):
             "result_unavailable",
         )
 
-    def test_shared_ai_integration_contract_proposal(self):
+    def test_ratified_shared_ai_contract_remains_runtime_inactive(self):
         schemas = SPEC["components"]["schemas"]
         proposal = MOCKS["_integration"]
+        proposal["authorization_lease"] = proposal["authorization_recheck_reply"][
+            "authorization_lease"
+        ]
         for key, schema_name in (
             ("consent_revision_vector", "ConsentRevisionVector"),
+            ("inference_token_budget", "InferenceTokenBudget"),
             ("delegation_header", "DelegationProtectedHeader"),
             ("delegation_claims", "DelegationClaims"),
             ("authorization_recheck", "AuthorizationRecheckRequest"),
             ("authorization_recheck_reply", "AuthorizationRecheckReply"),
+            ("authorization_lease", "AuthorizationLeaseBinding"),
             ("authorization_denied_reply", "AuthorizationRecheckReply"),
+            ("context_dependency", "BackendContextDependencyRecord"),
+            ("conversation_create", "ConversationCreateRequest"),
+            ("conversation_record", "ConversationRecord"),
+            ("conversation_tombstone", "ConversationTombstone"),
+            ("chat_receipt", "ChatReceipt"),
             ("turn_commit", "ConversationTurnCommit"),
             ("turn_receipt", "ConversationTurnReceipt"),
             ("memory_record", "MemoryInterfaceRecord"),
@@ -130,6 +141,7 @@ class ContractFixturesTest(unittest.TestCase):
             chat["x-proposed-integration"]["backend-owned-interfaces"],
         )
         proposed_ids = {
+            "platformConversationCreate",
             "platformAuthorizationRecheck",
             "platformConversationTurnAppend",
             "platformMemoryList",
@@ -148,7 +160,8 @@ class ContractFixturesTest(unittest.TestCase):
                 if op.get("operationId") == operation_id
             )
             self.assertEqual(
-                operation["x-contract-status"], "proposal-pending-joint-approval"
+                operation["x-contract-status"],
+                "ratified-contract-only-runtime-inactive",
             )
             self.assertEqual(operation["security"][0].keys(), {"serviceToken"})
             for response in operation["responses"].values():
@@ -162,7 +175,7 @@ class ContractFixturesTest(unittest.TestCase):
                 )
         self.assertEqual(
             chat["x-proposed-integration"]["status"],
-            "proposal-pending-joint-approval",
+            "ratified-contract-only-runtime-inactive",
         )
         self.assertEqual(
             chat["requestBody"]["content"]["application/json"]["schema"],
@@ -173,12 +186,14 @@ class ContractFixturesTest(unittest.TestCase):
             chat["responses"]["200"]["content"]["application/json"]["schema"],
             {"$ref": "#/components/schemas/InternalChatReply"},
         )
-        self.assertEqual(
+        self.assertIn(
+            "no later than conversation absolute expiry",
             chat["x-proposed-integration"]["idempotency-profile"]["receipt_expiry"],
-            "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
         )
         self.assertEqual(
-            SPEC["x-proposed-interface-signatures"]["conversation_turn_commit"]["owner"],
+            SPEC["x-proposed-interface-signatures"]["conversation_turn_commit"][
+                "owner"
+            ],
             "platform",
         )
         self.assertEqual(
@@ -187,7 +202,28 @@ class ContractFixturesTest(unittest.TestCase):
         )
         self.assertEqual(
             schemas["IntegrationConsentScope"]["x-contract-status"],
-            "proposal-pending-joint-approval",
+            "ratified-contract-only-runtime-inactive",
+        )
+        self.assertIn(
+            "conversation_retention", schemas["IntegrationConsentScope"]["enum"]
+        )
+        self.assertEqual(schemas["ConsentRevisionVector"]["maxItems"], 7)
+        self.assertEqual(schemas["ConsentRevisionVector"]["x-unique-key"], "scope")
+        self.assertEqual(len(proposal["consent_revision_vector"]), 7)
+        self.assertEqual(chat["x-proposed-integration"]["body-limit-bytes"], 32768)
+        token_budget = chat["x-proposed-integration"]["token-budget"]
+        self.assertEqual(token_budget["maximum_input_tokens"], 3072)
+        self.assertEqual(token_budget["maximum_output_tokens"], 1024)
+        self.assertEqual(token_budget["maximum_combined_tokens"], 4096)
+        self.assertFalse(token_budget["http_request_bytes_are_tokens"])
+        self.assertIn("provider-specific prompt overhead", token_budget["accounting"])
+        self.assertIn("without provider inference", token_budget["over_budget"])
+        self.validate_schema(
+            schemas["IntegrationError"], proposal["context_budget_error"]
+        )
+        self.assertEqual(
+            proposal["context_budget_error"]["error"]["code"],
+            "context_budget_exceeded",
         )
         self.assertEqual(
             schemas["DelegationClaims"]["properties"]["body_sha256"]["pattern"],
@@ -201,7 +237,6 @@ class ContractFixturesTest(unittest.TestCase):
             schemas["DelegationClaims"]["properties"]["purpose"]["const"],
             "ai_chat",
         )
-        self.assertEqual(chat["x-proposed-integration"]["body-limit-bytes"], 32768)
         self.assertEqual(
             schemas["PrivateContextEnvelope"]["properties"]["periods"]["maxItems"],
             12,
@@ -224,8 +259,10 @@ class ContractFixturesTest(unittest.TestCase):
                         "legacy-synthetic-ai-interface-not-shared-persistence",
                     )
 
-        self.assertTrue(schemas["DraftInternalChatRequest"]["x-draft-only"])
-        self.assertTrue(schemas["DraftInternalChatReply"]["x-draft-only"])
+        self.assertFalse(schemas["DraftInternalChatRequest"]["x-draft-only"])
+        self.assertFalse(schemas["DraftInternalChatReply"]["x-draft-only"])
+        self.assertFalse(schemas["DraftInternalChatRequest"]["x-runtime-active"])
+        self.assertFalse(schemas["DraftInternalChatReply"]["x-runtime-active"])
         self.validate_schema(
             schemas["DraftInternalChatRequest"], proposal["chat_request"]
         )
@@ -264,10 +301,57 @@ class ContractFixturesTest(unittest.TestCase):
             self.validate_schema(
                 schemas["ConsentRevisionVector"], [vector[0], vector[0]]
             )
+        conflicting_scope_vector = [vector[0], {**vector[0], "revision": 3}]
+        with self.assertRaises(ValidationError):
+            self.validate_schema(
+                schemas["ConsentRevisionVector"], conflicting_scope_vector
+            )
         claims = dict(proposal["delegation_claims"])
         claims["body_sha256"] = "synthetic"
         with self.assertRaises(ValidationError):
             self.validate_schema(schemas["DelegationClaims"], claims)
+        missing_conversation_binding = dict(proposal["delegation_claims"])
+        missing_conversation_binding.pop("conversation_id")
+        with self.assertRaises(ValidationError):
+            self.validate_schema(
+                schemas["DelegationClaims"], missing_conversation_binding
+            )
+        self.assertEqual(
+            set(schemas["AuthorizationLeaseBinding"]["required"]),
+            {
+                "lease_id",
+                "delegation_jti",
+                "request_id",
+                "subject",
+                "conversation_id",
+                "purpose",
+                "consent",
+                "expires_at",
+            },
+        )
+        self.assertFalse(schemas["BackendContextDependencyRecord"]["x-wire-schema"])
+        self.assertEqual(
+            SPEC["x-shared-ai-integration-status"],
+            "ratified-contract-only-runtime-inactive",
+        )
+        self.assertEqual(
+            schemas["PurgeRequest"]["properties"]["scopes"]["maxItems"], 7
+        )
+        self.assertIn("24-hour", schemas["PurgeAcknowledgement"]["description"])
+        self.assertIn("35 days", schemas["PurgeAcknowledgement"]["description"])
+        self.assertIn(
+            "mutually authenticated TLS", chat["x-proposed-integration"]["transport"]
+        )
+        self.assertIn(
+            "same per-subject backend lock",
+            chat["x-proposed-integration"]["authorization-boundary"],
+        )
+        self.assertEqual(
+            OPERATIONS["aiChat"]["requestBody"]["content"]["application/json"][
+                "schema"
+            ],
+            {"$ref": "#/components/schemas/ChatInput"},
+        )
 
     def test_cycle_history_contract(self):
         operation = SPEC["paths"]["/api/v1/cycles"]["get"]

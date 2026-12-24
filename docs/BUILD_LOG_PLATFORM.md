@@ -723,6 +723,29 @@ Added authenticated reminder and chat demonstration pages to the merged dashboar
 
 The browser previews used synthetic responses only and automated WCAG A/AA checks at mobile width found no violations. Real notification delivery, actual AI chat, persistent preview preferences, external telemetry review and production HTTPS-cookie verification remain outside this milestone. The calendar and expiry browser assertions were test-only changes; their production components were preserved.
 
+## ADR-011 shared contract ratification - 2026-12-24
+
+Recorded Developer 1 and Developer 2's explicitly approved final resolutions, as supplied for this ratification. Ratified the contract-only purpose registry and separate consent scopes; 30-day absolute persistent conversation lifetime; conversation-retention consent; backend ownership and atomic turn/receipt persistence; shared PostgreSQL replay reservation under restricted credentials; authorization/dependency checks and withdrawal serialization; replay, deletion and tombstone semantics; 24-hour live-derivative purge target; proposed 35-day synthetic-MVP backup expiry; governed citations; private authenticated service communication; and backend-owned mock-only reminder scheduling. ADR-010 is unchanged. The active AI chat contract remains compatible and the new OpenAPI interfaces remain runtime-inactive. Synthetic integration is authorized only; real health-data processing, clinical use and public deployment are not authorized.
+
+The existing 32,768-byte body cap is retained. No exact model-token budget appears in the approved packet available in this checkout, so it remains an explicit open decision and is not guessed. Updated OpenAPI, fixtures, contract regressions, ADR-011 and memory design. No runtime implementation, database migration, commit, push, merge or deployment was performed.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed**. Includes active-contract compatibility, all seven consent scopes, unique vector scopes, delegated lease bindings, bounded context, new lifecycle/replay fixtures, ADR-010 rules and sanitized outcomes. |
+| JSON parse and `Draft202012Validator.check_schema` over `contracts/v1/openapi.json` | **Passed**; all 82 component schemas valid. `contracts/v1/mocks.json` parsed; operation fixtures validate in the focused suite. |
+| `git diff --check` | Passed; no whitespace errors. |
+| `ruff check contracts` / `ruff format --check contracts/test_contract.py` | Not run: Ruff is not installed in the available environment (`ruff: command not found`; `python -m ruff`: no module named `ruff`). |
+
+## ADR-011 synthetic-MVP token budget resolution - 2026-12-24
+
+Developer 1 and Developer 2's explicitly approved final resolution now sets **3,072 input**, **1,024 generated output**, and **4,096 combined** token ceilings, retaining the separate **32,768-byte** HTTP body cap. The effective budget is lowered for configured model input/output/context limits. Accounting includes rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead; it requires reliable model/revision-specific token accounting or a documented conservative bound. Mandatory safety instructions and current user input are preserved, optional context is reduced first, and an unfit mandatory prompt returns sanitized `context_budget_exceeded` without provider inference. ADR-011 no longer has an open token-budget item. Runtime remains unchanged.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed** after the token-budget fixture and error regression updates. |
+| OpenAPI component schema validation with `Draft202012Validator.check_schema` | **83 schemas valid**; OpenAPI and mocks JSON parsed. |
+| `git diff --check` | Passed; no whitespace errors. |
+
 ## Sprint 4A platform privacy boundary - 2026-12-24
 
 Extended the existing Uvicorn access-log filter to replace period-record path identifiers with `{record}` and strip query strings from period collection and record URLs. The prior filter handled only cycle-history query strings. Five focused access-log cases passed after the final change; backend Ruff lint and changed-file formatting passed. The final complete restricted-role PostgreSQL backend suite passed **60 tests, 0 failed, 0 skipped**. The isolated Docker stack rejected an unsigned AI internal chat request with HTTP **401**, and the backend has no public `/api/v1/chat` route (HTTP **404**). No live AI path, signing key, consent scope or shared contract was added. Reverse-proxy, Next and APM telemetry remain deployment verification requirements.
