@@ -1646,3 +1646,156 @@ Added synthetic regressions that forge chunk text while recalculating its conten
 | `git diff --check` | Passed. |
 
 Approval was granted to install into `/tmp/sakhi-sprint5c-verify`. The Python 3.12.13 venv was created, but pip could not reach the package index because DNS/network access is unavailable. No embedding models or weights were installed or downloaded. An available local Python 3.14 environment supplied pytest and an external Ruff executable for checks that its dependencies supported. The full AI suite and pytest collection of `test_rag_tools.py` remain blocked by missing LangChain and other dependencies; the RAG runtime smoke check passed. No commit, push or merge was made.
+
+### Sprint 5D · Consent-aware conversational memory foundation · 2026-12-23
+
+Implemented initially from the prior develop revision; integrated with the verified `origin/develop` history during this continuation. Sprint 5C commit `2f354b5` and forged-chunk correction `a1e1096` are included in merge commit `8dbbbf0`. The corrected chunk validator and its forged-text regression tests were verified directly in that cached remote commit.
+
+Added strict frozen memory records for conversation messages/context, explicit user preferences/facts, generated summaries and semantic metadata. Owner and conversation identifiers, type, provenance, UTC creation/expiry, revision and a demo-only authorization marker are validated. Direct facts/preferences cannot claim generated provenance; summaries cannot claim direct-user provenance. Candidate extraction is bounded and narrow, returns unauthorised candidates, and never writes. Explicit application authorization is required to convert a candidate into a memory record. The extractor does not promote model predictions or inferred medical attributes to facts.
+
+The process-only repository implements the create/retrieve/search/correct/delete/expire/invalidate protocol. It checks and rechecks a synthetic authorization lease, owner-filters before ranking, rejects active duplicate text, drops expired records, bounds semantic results and increments revisions on correction. Withdrawal invalidates stored records and short-term context. The context store partitions on owner plus conversation, maintains sequence order, limits message count and a deterministic regex-based token proxy, selects a newest contiguous suffix, and attaches each message's expiry to the supplied authorization expiry. The token proxy is not a model tokenizer.
+
+Semantic memory and medical knowledge use separate in-memory paths. The repository accepts the existing pinned local `SentenceTransformerEmbeddingProvider` interface but does not provision a model; unavailable embedding returns no search results. Synthetic tests and the offline demonstration use tiny deterministic toy vectors, not learned semantic embeddings. No personal text is sent to a provider or copied into the shared medical index. The opt-in `SyntheticChatWorkflow.ainvoke_with_memory` uses the existing graph, mock transport, safety checks and shared `InferenceSession`; urgent/restricted input routes precede memory access, stored text is escaped in an untrusted data frame, and authorization is rechecked before response delivery. Missing authorization takes the stateless synthetic path. The signed HTTP route remains unchanged and disconnected from memory.
+
+`CONVERSATIONAL_MEMORY_SPRINT_5D.md` documents the synthetic boundary, future persistent repository interface, limitations and unresolved joint review requirements for purpose-specific consent, retention/deletion, account ownership, verified delegation, persistence, revocation and external processing. It proposes no production scope or retention schedule. No backend, frontend, contracts, existing consent policy, dependency manifest, database, or persistent storage was changed.
+
+| Verification | Actual result |
+| --- | --- |
+| Full AI suite: `/tmp/sakhi-sprint4a-venv/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` from `ai-service/` | **606 passed** in 5.59 s. |
+| Focused memory/RAG/semantic regressions: same interpreter with `-W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15 tests/test_medical_knowledge.py tests/test_rag_tools.py tests/test_semantic_retrieval.py tests/test_semantic_embeddings.py tests/test_evaluate_rag.py tests/test_conversational_memory.py` | **49 passed** in 0.82 s. |
+| Shared contract tests: `/tmp/sakhi-sprint4a-venv/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Ruff: `/tmp/sakhi-sprint4a-venv/bin/python -m ruff check .` from `ai-service/` | Passed. |
+| Ruff format check on `app/conversational_memory.py`, `app/graph_experiment.py`, `app/structured_experiment.py`, `tests/test_conversational_memory.py`, `demonstrate_conversational_memory.py` | **5 files already formatted**. |
+| Dependency check: `/tmp/sakhi-sprint4a-venv/bin/python -m pip check` | No broken requirements found; no dependency was added. |
+| Offline demonstration: `/tmp/sakhi-sprint4a-venv/bin/python demonstrate_conversational_memory.py` | Passed: context retained within one synthetic conversation; explicit preference saved after app authorization and retrieved; fact corrected to revision 2; second account got 0 results; deletion and withdrawal invalidation succeeded; post-withdrawal search denied; temporary context yielded 0 long-term candidates; no provider data sent. |
+| Git whitespace: `git diff --check` and `git diff --cached --check` | Passed with no diagnostics. |
+
+Regression coverage includes strict provenance/schema checks, message ordering and limits, session and account isolation, create/search/update/delete/expiry, revocation during semantic search and generation, withdraw/re-grant lease races, stale results after concurrent deletion, model-unavailable behavior, semantic ranking, unsupported candidates, instruction-like stored content, urgent-first routing, stateless behavior and zero-call inference-budget exhaustion. The implementation remains a process-local experiment: it has no durable transactional revocation, cross-process coordination, access audit, backup deletion or production identity source. In-memory rechecks reduce stale response races but do not establish atomic privacy guarantees for a future persistent or externally processed system. Joint policy and Person 2 integration review remain required. No commit, push, merge, deployment or real-user processing was performed.
+
+The 5D implementation is now preserved in local milestone commit `32ce9c1`, rebased onto cached `origin/develop` at `8dbbbf0`. The earlier sentence saying no commit was made describes the state when the initial implementation log was written; this later checkpoint supersedes it. Full suite re-verification in this continuation was blocked because the recorded `/tmp/sakhi-sprint4a-venv` is absent and the available Python 3.14 interpreter does not have pytest. No dependencies were installed.
+
+### Sprint 6A · Chronological cycle baseline evaluation · 2026-12-23
+
+Kept the existing bounded deterministic cycle analytics and added `app/cycle_evaluation.py` with four reproducible synthetic histories. Each test forecast uses only earlier observed intervals, holding out the next interval. Results: 4 predictions, MAE **1.75 days**, RMSE **2.69 days**, empirical interval coverage **1.00**, abstention rate **0.00**. The tiny dataset is demonstrative only; a lightweight ML comparison is not justified. No clinical interpretation or validated accuracy claim.
+
+Verification in this continuation used `~/.venvs/sakhi-ai-completion/bin/python`; detailed full-suite results are recorded at the end of this log.
+
+### Sprint 6B · Relative synthetic monitoring · 2026-12-23
+
+Added `app/monitoring.py`: compares recorded interval gaps, completed durations and explicit symptom sets; emits typed explanation/certainty/priority; retains `None` unknown versus explicit empty set; prioritizes separately classified urgent input; and includes process-local duplicate prevention. No clinical threshold or diagnosis is used. Integration remains synthetic because the observation contract is unresolved.
+
+### Sprint 6C · Offline proactive reminder planning · 2026-12-23
+
+Added `app/reminders.py` with explicit opt-in and current consent checks, IANA timezone planning, quiet-hours deferral, past-due expiry, occurrence-key idempotency and mock-only execution. No network delivery exists. The in-memory execution store does not provide durable exactly-once behavior; persistent scheduler/outbox and DST edge policies require joint review.
+
+### Sprint 7A · Secure integration preparation · 2026-12-23
+
+Retained existing strict request/response validation, signed delegation verifier, in-memory replay guard, sanitized provider errors, bounded inference deadlines/budgets and mock adapters. Existing tests exercise malformed and unauthorized delegation and provider failure paths. Normal app startup does not install a delegation verifier. Shared Phase 1 trust and consent remain awaiting joint review; no real backend identity or records are wired.
+
+### Sprint 7B · Evaluation coverage inventory · 2026-12-23
+
+Added `app/evaluation_suite.py` to enumerate calibration/held-out scenarios and provide a local latency helper, plus chronological cycle metrics in 6A. Existing component suites cover concrete governance, memory, monitoring, authorization and provider branches. This is partial framework coverage: Hindi/Hinglish semantic quality, broad prompt-injection rates, full end-to-end scenarios, memory/resource profiling and provider-timeout distribution were not measured.
+
+### Sprint 7C · Production preparation · 2026-12-23
+
+Documented mock-safe configuration, local model controls, budgets, logging redaction expectations, operational runbook, rollback, security checklist and limitations in `ai-service/PRODUCTION_PREPARATION_SPRINT_7C.md`. Added `/readyz` separately from existing `/health`; readiness indicates configuration mode, not provider health. Production remains disabled; durable replay, key/consent/retention approvals and qualified clinical review are required.
+
+### Continuation verification · 2026-12-23
+
+| Command | Actual result |
+|---|---|
+| `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **624 passed** in 6.19 s. |
+| Focused memory, monitoring/reminder, cycle evaluation, analytics and agent regressions | **159 passed** before the readiness route was added; full suite above includes all final tests. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff check .` | Passed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check .` | Not clean: unchanged `LANGCHAIN_SPRINT_3B.md` and `app/history_adapter.py`, plus the readiness handler before formatting. The new handler has since been formatted; no unrelated file was changed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` from root | **4 passed**. |
+| `python demonstrate_conversational_memory.py` | Passed with synthetic records; cross-account search returned zero, withdrawal denied later access, and no provider data was sent. |
+| `python -c 'from app.cycle_evaluation import evaluate_chronologically; print(evaluate_chronologically())'` | `{'cases': 4, 'predictions': 4, 'abstentions': 0, 'mae_days': 1.75, 'rmse_days': 2.692582403567252, 'interval_coverage': 1.0, 'abstention_rate': 0.0}`. |
+| `python -m pip check` | No broken requirements found. |
+
+The initial suite run hung due to a synchronous lambda returning an async readiness coroutine. The handler was corrected to a native async endpoint; the targeted health tests and final full suite pass. No dependencies or model weights were downloaded. No platform-owned files or shared contracts were changed.
+
+### Final AI MVP acceptance · Sprint 7B closure and AI-owned review · 2026-12-23
+
+From `6372d9c`, added `app/final_acceptance_eval.py` and independent held-out query cases, separate from the earlier calibration/held-out fixtures. The fixed corpus has nine invented English/Hindi/Hinglish documents. The new query split contains 18 queries (12 relevant, 6 irrelevant), with four relevant and two irrelevant per language. Five repetitions per method give 60 relevant and 30 irrelevant executions per method at k=3 and threshold 0.15.
+
+| Method | P@3 | R@3 | MRR | nDCG@3 | Relevant abstention | Irrelevant abstention | Citation accepted |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Keyword | 0.3333 | 1.0000 | 0.8333 | 0.8770 | 0.0000 | 1.0000 | 1.0000 |
+| Deterministic hash-vector control | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 0.8333 | 1.0000 |
+| Hybrid RRF | 0.3333 | 1.0000 | 0.9167 | 0.9385 | 0.0000 | 0.8333 | 1.0000 |
+
+Recall@3 was 1.0 for each language across methods. Denominator definitions and the binary nDCG convention are in `ai-service/EVALUATION_SPRINT_7B.md`. Citation success requires the target result and an exact-span citation accepted by the production validator; target misses count as citation failures. The test synthesizes a valid citation from the retrieved chunk, so this measures provenance validation, not model-generated citation behavior.
+
+Measured local timings: keyword mean/p50/p95 0.849/0.842/0.934 ms at 1083 q/s; deterministic hash-vector 1.577/1.588/1.701 ms at 606 q/s; hybrid 2.377/2.393/2.560 ms at 408 q/s. 270 sequential method calls took 0.452 s and 0.446 s process CPU (98.6% of one core). Process peak RSS rose from 33.71 to 33.84 MB. This includes Python and the small fixture index; no learned-model weights or HTTP/provider overhead were loaded. These are one-process microbenchmark measurements, not service SLOs.
+
+The fixed pinned model directories `/tmp/sakhi-5b-semantic-models/{multilingual-e5-small/614241f622f53c4eeff9890bdc4f31cfecc418b3,paraphrase-multilingual-MiniLM-L12-v2/e8f8c211226b894fcb81acc59f3b34ba3efd5f42}` and `/tmp/sakhi-5b-semantic-venv` were checked and are absent. No weights/dependencies were downloaded. The vector method uses the existing deterministic hash control and is explicitly not a semantic model; prior pinned-model measurements refer to a different old split. New-split MiniLM/E5 metrics remain unavailable.
+
+Expanded chronology evaluation now covers eight sequences, including stable, varied, irregular, missing-start and insufficient-history cases. There are 29 test targets: 10 predictions and 19 abstentions (65.52%), MAE 3.20 days, RMSE 5.06 days, coverage 1.00 on predictions, mean interval width 10.30 days. The baseline interval uses observed min/max plus fixed two-day padding and is not calibrated.
+
+Focused synthetic end-to-end/component adversarial regression selection passed **28 tests** after review fixes. It includes forged chunk/source and citation rejection, memory owner isolation and withdrawal during search/generation with injection-like stored text, unauthorized tool/invalid output safe fallback, provider timeout/late result, and delegation failure-before-body checks. This sample does not establish broad attack resistance.
+
+Final AI-owned review fixed four confirmed edge cases: monitoring no longer labels an older interval as the latest when current start is missing; monitoring does not bridge a missing newest duration or symptom observation; reminder planning rejects aware local times and incomplete quiet-hour pairs; and ambiguous/nonexistent DST times fail closed until an approved policy specifies handling. Focused regressions were added. Existing process-local memory/replay/dedup behavior remains explicitly non-production. Exact Person 2 review, key/replay and contract approval dependencies are in `ai-service/EVALUATION_SPRINT_7B.md`; these gates do not block independent review of the AI-owned changes.
+
+Final verification after those fixes:
+
+| Check | Actual result |
+|---|---|
+| Full AI suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` | **630 passed** in 8.10 s. |
+| Focused final retrieval/cycle/monitor/reminder/security selection | **28 passed** in 2.73 s. |
+| Shared contract suite: `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` | **4 passed** in 0.046 s. |
+| Offline demos: agent, analytics, history adapter, RAG, Sprint 5C, symptom analytics and memory | All seven exited successfully using synthetic data. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff check .` | Passed. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check .` | Two pre-existing files remain unformatted: `LANGCHAIN_SPRINT_3B.md` and `app/history_adapter.py`. All files changed in this continuation are formatted. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed; final staged whitespace check recorded in the acceptance commit. |
+
+AI-owned implementation is ready for independent review, with learned MiniLM/E5 measurements for the new split unavailable because local snapshots were absent. Shared Person 2 integration, trust/consent ratification and clinical review remain approval gates for enabling their corresponding capabilities; they do not block review of this AI-owned branch.
+
+### PR #27 independent review corrections · 2026-12-24
+
+Addressed the four reproduced Person 2 findings on the requested reviewed head `99ebed3`, preserving Sprint 5D–7C behavior and existing safety, governance, citation, consent and privacy checks.
+
+- **Conversation memory scope:** direct retrieval and every candidate/final-result step in semantic search now require both the authorized owner and exact conversation. There is no account-wide scope in the approved demo contract. Added same-owner/different-conversation, different-owner, direct-read and ranked-read regressions; existing context-store tests cover conversation partitioning.
+- **Create/withdraw race:** insertion now runs under the in-memory authorization gate's generation lock, the same lock used by withdrawal/re-grant. A create holding an old lease cannot insert after withdrawal and re-grant. Runtime withdrawal continues deleting the conversation's records and context. Regression uses Events to pause immediately before commit, then withdraws/re-grants; repeated grant/withdraw cycles and active-consent creation are covered. This is process-local demo synchronization, not a production persistence guarantee.
+- **Routing and historical context:** graph input carries current `content` and separately framed historical `context`. Urgent/restricted routing sees only current content; model generation still receives authorized context in the escaped untrusted-data frame. Added urgent historical memory, historical injection, genuine urgent current input and authorized downstream-context checks. Existing urgent-first and shared inference-budget behavior remains unchanged.
+- **Reminder scheduling:** past-due checks now happen before quiet-hour deferral. Future plans advance to the next quiet-hours end on the correct local date; overnight reminders before midnight defer to the next day and after midnight defer to that same day's end. Exact start/end, timezone offset, expiry, consent and duplicate-delivery regressions are covered. Expired plans have no send time and do not gain catch-up delivery.
+
+#### Verification in the permanent environment
+
+| Command/check | Actual result |
+|---|---|
+| Targeted memory/reminder suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_conversational_memory.py tests/test_monitoring_reminders.py` | **28 passed** in 0.58 s, including the exact quiet-end boundary case. |
+| Full AI suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=15` | **639 passed** in 5.82 s. |
+| Deadline selection: four parameter cases of `test_agent_experiment.py::test_deadlines_cancel_and_reject_late_results` plus two cases of `test_inference.py::test_deadline_accounts_for_timeout_and_ignores_late_reply` | **6 passed** in 1.17 s. No production inference deadline changed. |
+| Shared contract tests: `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` | **4 passed**. Shared contracts were not modified. |
+| Seven offline demonstrations: agent, analytics, history adapter, conversational memory, Sprint 5C, RAG and symptom analytics | All seven exited successfully with synthetic fixtures; no real-user data access or model download. |
+| Ruff lint: `~/.venvs/sakhi-ai-completion/bin/python -m ruff check --no-cache .` | All checks passed. |
+| Changed-file format: `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check --no-cache app/conversational_memory.py app/graph_experiment.py app/reminders.py tests/test_conversational_memory.py tests/test_monitoring_reminders.py` | Five changed Python files formatted. A first check found one line-wrap issue in the added boundary assertion; fixed and targeted tests rerun. |
+| `~/.venvs/sakhi-ai-completion/bin/python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed after the final documentation updates. |
+
+The available environment is Linux, not Windows. Since the reported deadline cases pass here, their Windows-only failures may reflect timing-sensitive scheduling, but this does not rule out a Windows-only defect. Person 2 should rerun the named deadline selection on Windows. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, model weights, commits, pushes or deployments were changed.
+
+### PR #27 remaining independent re-review findings · 2026-12-24
+
+Addressed the two reproduced findings against the requested reviewed head `67f815a2cbe0be40c998688d6d23e845f51ac002`.
+
+- **Memory duplicate scope:** creation compared owner and normalized text but omitted `conversation_id`, so a preference in one conversation blocked the same preference in another conversation of the same owner. Duplicate prevention now uses the complete `(owner_id, conversation_id, casefolded content)` scope. Correction applies the same rule and excludes its own record. Retrieval/search, deletion, expiry and withdrawal were audited: reads and targeted deletion/invalidation already require owner plus conversation, and global expiry only removes expired records. Tests cover same content across conversations and owners, same-conversation duplicate rejection, independent retrieval, concurrent create serialization, correction rejection and withdrawal/re-grant behavior. Atomic lease commit remains unchanged.
+- **Quiet-hour ambiguity and due-time invariant:** equal start/end times had an undocumented interpretation and caused a 23:00 reminder to defer to 22:00 that same day. Since no approved interpretation exists, `ReminderRequest` now rejects equal endpoints. A valid plan retains `original_due_utc`; plan validation rejects a send instant before it, and `MockDelivery.execute` independently rejects execution before original due, before scheduled send time, without current consent, or after duplicate execution. Existing local-time handling still covers overnight and same-day windows, with quiet start inside and quiet end eligible. No production scheduling policy was invented.
+
+#### Verification in the permanent environment
+
+| Command/check | Actual result |
+|---|---|
+| Focused regressions: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_conversational_memory.py tests/test_monitoring_reminders.py` from `ai-service/` | **32 passed**. |
+| Full AI suite: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **643 passed** in 6.82 s. |
+| Preserved deadline selection: `~/.venvs/sakhi-ai-completion/bin/python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_agent_experiment.py::test_deadlines_cancel_and_reject_late_results tests/test_inference.py::test_deadline_accounts_for_timeout_and_ignores_late_reply` | **6 passed** in 1.65 s; no deadline code changed. |
+| Shared contracts: `~/.venvs/sakhi-ai-completion/bin/python -m unittest discover -s contracts -v` from repository root | **4 passed**. |
+| Seven offline demonstrations: `demonstrate_agent.py`, `demonstrate_analytics.py`, `demonstrate_history_adapter.py`, `demonstrate_conversational_memory.py`, `demonstrate_sprint5c.py`, `demonstrate_rag.py`, `demonstrate_symptom_analytics.py` | All seven exited successfully with synthetic fixtures. |
+| Ruff lint: `~/.venvs/sakhi-ai-completion/bin/python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Changed-file formatting: `~/.venvs/sakhi-ai-completion/bin/python -m ruff format --check --no-cache app/conversational_memory.py app/reminders.py tests/test_conversational_memory.py tests/test_monitoring_reminders.py` | Four files already formatted. |
+| Dependency check: `~/.venvs/sakhi-ai-completion/bin/python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed. |
+
+Deadline behavior was not changed. This Linux run does not replace Person 2's native Windows verification of the six deadline cases. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, commit, push, merge or deployment were changed. The AI-owned changes are ready for PR #27 re-review.
