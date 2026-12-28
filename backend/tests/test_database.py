@@ -538,6 +538,192 @@ def test_synthetic_authorization_rechecks_consent_and_dependencies(
     session.rollback()
 
 
+def test_private_ai_handlers_fail_closed_and_recheck_lease(
+    session: Session, monkeypatch
+) -> None:
+    from app.ai_authorization import recheck_authorization
+    from app.ai_conversations import create_conversation
+    from app.internal_ai import app as internal_app
+
+    owner = new_account(f"internal-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    browser = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session.add(browser)
+    for scope in ("ai_chat", "conversation_retention"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="x" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    vector = recheck_authorization(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser.id,
+        scopes=frozenset({"ai_chat", "conversation_retention"}),
+    )
+    conversation = create_conversation(
+        session, settings, account_id=owner.id, session_id=browser.id, consent=vector
+    )
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    vector_json = [
+        {"scope": scope, "revision": revision, "policy_version": version}
+        for scope, revision, version in vector
+    ]
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner.id,
+            "conversation": conversation["conversation_id"],
+            "request": request_id,
+            "jti": jti,
+            "session": browser.id,
+            "vector": json.dumps(vector_json),
+            "expiry": datetime.now(UTC) + timedelta(minutes=1),
+        },
+    )
+    tokens = {
+        "authorization:lease": "a" * 32,
+        "authorization:recheck": "b" * 32,
+        "context:read": "c" * 32,
+        "sources:validate": "d" * 32,
+    }
+    monkeypatch.setenv("SAKHI_PLATFORM_SERVICE_TOKENS_JSON", json.dumps(tokens))
+    internal_app.dependency_overrides[get_db] = lambda: session
+    internal_app.dependency_overrides[get_settings] = lambda: settings
+    monkeypatch.setattr(session, "commit", session.flush)
+    monkeypatch.setattr(session, "rollback", session.flush)
+    payload = {
+        "request_id": str(request_id),
+        "delegation_jti": str(jti),
+        "subject": str(owner.id),
+        "conversation_id": str(conversation["conversation_id"]),
+    }
+
+    async def trusted(scope, receive, send):
+        scope["sakhi.mtls_verified"] = True
+        await internal_app(scope, receive, send)
+
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=internal_app), base_url="http://test"
+        ) as client:
+            denied = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["authorization:lease"]},
+            )
+            assert (
+                denied.status_code == 403
+                and denied.headers["cache-control"] == "no-store"
+            )
+        async with AsyncClient(
+            transport=ASGITransport(app=trusted), base_url="https://test"
+        ) as client:
+            wrong_scope = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert wrong_scope.status_code == 403
+            resolved = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["authorization:lease"]},
+            )
+            assert resolved.status_code == 200 and resolved.json()["lease_id"] == str(
+                lease_id
+            )
+            context = await client.post(
+                "/internal/v1/platform/context",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "lease_id": str(lease_id),
+                },
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert context.status_code == 200 and context.json()["periods"] == []
+            check = await client.post(
+                "/internal/v1/platform/authorization/recheck",
+                json={
+                    **payload,
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": vector_json,
+                },
+                headers={"Authorization": "Bearer " + tokens["authorization:recheck"]},
+            )
+            assert check.status_code == 200 and check.json()["authorized"] is True
+            citations = await client.post(
+                "/internal/v1/platform/citations/validate",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "citations": [
+                        {
+                            "source_id": "synthetic",
+                            "source_version": "v1",
+                            "locator": "p1",
+                            "content_sha256": "0" * 64,
+                        }
+                    ],
+                },
+                headers={"Authorization": "Bearer " + tokens["sources:validate"]},
+            )
+            assert citations.status_code == 200 and citations.json()["eligible"] == []
+            denied = await client.post(
+                "/internal/v1/platform/authorization/recheck",
+                json={
+                    **payload,
+                    "subject": str(uuid.uuid4()),
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": vector_json,
+                },
+                headers={"Authorization": "Bearer " + tokens["authorization:recheck"]},
+            )
+            assert denied.status_code == 200 and denied.json()["authorized"] is False
+            browser.revoked_at = datetime.now(UTC)
+            session.flush()
+            denied_context = await client.post(
+                "/internal/v1/platform/context",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "lease_id": str(lease_id),
+                },
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert denied_context.status_code == 403
+            assert denied_context.headers["cache-control"] == "no-store"
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        internal_app.dependency_overrides.clear()
+
+
 def test_required_fields_and_foreign_keys(session: Session) -> None:
     session.add(Account(email=None, password_hash="synthetic"))  # type: ignore[arg-type]
     with pytest.raises(IntegrityError):
