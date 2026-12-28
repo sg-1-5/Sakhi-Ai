@@ -780,7 +780,11 @@ class BackendOrchestratorFactory:
             conversation_id=delegation.conversation_id,
             authorize=authorize_memory,
         )
-        conversation = await self._client.get_conversation(delegation.conversation_id)
+        conversation = await self._client.get_conversation(
+            delegation.conversation_id,
+            request_id=delegation.request_id,
+            lease_id=lease_id,
+        )
         orchestrator = SyntheticOrchestrator(
             provider=self._provider,
             consent=consent,
@@ -960,9 +964,20 @@ class BackendServiceClient:
         except (ValueError, TypeError):
             raise BackendUnavailable from None
 
-    async def get_conversation(self, conversation_id: UUID) -> ConversationRecordDTO:
+    async def get_conversation(
+        self, conversation_id: UUID, *, request_id: UUID, lease_id: UUID
+    ) -> ConversationRecordDTO:
         path = CONVERSATION_READ_PATH.format(conversation_id=conversation_id)
-        raw = await self._json("GET", path, expected={200}, service_scope="chat:read")
+        raw = await self._json(
+            "GET",
+            path,
+            expected={200},
+            service_scope="chat:read",
+            headers={
+                "X-Request-ID": str(request_id),
+                "X-Authorization-Lease-ID": str(lease_id),
+            },
+        )
         try:
             if raw is None:
                 raise ValueError

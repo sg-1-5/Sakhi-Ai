@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -260,6 +260,13 @@ def test_signed_runtime_flow_uses_backend_context_and_atomic_turn_adapter():
                 },
             )
         if request.url.path == f"/internal/v1/platform/conversations/{conversation_id}":
+            assert request.method == "GET"
+            assert request.headers["X-Request-ID"] == str(request_id)
+            assert request.headers["X-Authorization-Lease-ID"] == str(lease_id)
+            assert request.headers["Authorization"] == (
+                "Bearer synthetic-service-token-chat-read-value"
+            )
+            assert request.content == b""
             created_at = datetime.now(UTC) - timedelta(days=1)
             return httpx.Response(
                 200,
@@ -326,6 +333,62 @@ def test_signed_runtime_flow_uses_backend_context_and_atomic_turn_adapter():
     assert reply.conversation_id == conversation_id
     assert reply.status == "answered"
     assert "Synthetic fixture only" in reply.reply
+    asyncio.run(client.aclose())
+
+
+@pytest.mark.parametrize(
+    "lease_failure",
+    ("missing", "expired", "request_mismatch", "conversation_mismatch", "cross_account"),
+)
+def test_conversation_read_fails_closed_when_backend_rejects_lease(lease_failure):
+    request_id, lease_id, conversation_id = uuid4(), uuid4(), uuid4()
+    subject_id = uuid4()
+    lease = {
+        "request_id": request_id,
+        "conversation_id": conversation_id,
+        "subject_id": subject_id,
+        "expires_at": datetime.now(UTC) + timedelta(seconds=30),
+    }
+    if lease_failure == "missing":
+        lease = None
+    elif lease_failure == "expired":
+        lease["expires_at"] = datetime.now(UTC) - timedelta(seconds=1)
+    elif lease_failure == "request_mismatch":
+        lease["request_id"] = uuid4()
+    elif lease_failure == "conversation_mismatch":
+        lease["conversation_id"] = uuid4()
+    elif lease_failure == "cross_account":
+        lease["subject_id"] = uuid4()
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.method == "GET"
+        assert request.url.path == f"/internal/v1/platform/conversations/{conversation_id}"
+        assert request.headers["X-Request-ID"] == str(request_id)
+        assert request.headers["X-Authorization-Lease-ID"] == str(lease_id)
+        assert request.headers["Authorization"] == (
+            "Bearer synthetic-service-token-chat-read-value"
+        )
+        # Model the backend's trusted lease-row checks for each rejection case.
+        if (
+            lease is None
+            or lease["request_id"] != UUID(request.headers["X-Request-ID"])
+            or lease["conversation_id"] != conversation_id
+            or lease["subject_id"] != subject_id
+            or lease["expires_at"] <= datetime.now(UTC)
+        ):
+            return httpx.Response(403)
+        raise AssertionError("The fixture lease should have been rejected.")
+
+    client = service_client(handler)
+    with pytest.raises(BackendUnavailable):
+        asyncio.run(
+            client.get_conversation(
+                conversation_id, request_id=request_id, lease_id=lease_id
+            )
+        )
+    assert len(requests) == 1
     asyncio.run(client.aclose())
 
 

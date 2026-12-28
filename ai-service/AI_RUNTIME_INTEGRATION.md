@@ -77,17 +77,21 @@ tree:
 | `DELETE /internal/v1/platform/memories/{memory_id}` | `memory:write` | `Idempotency-Key` → `204`. |
 | `POST /internal/v1/platform/purges` | `purge:run` | `PurgeRequest` plus an idempotency key → `202` purge acknowledgement. |
 
-The following necessary endpoints are not present in the ratified OpenAPI and
-need joint contract approval before backend implementation. Their proposed
-wire requirements are recorded here so Person 2 can review and ratify them;
-the code treats them as unavailable until supplied:
+The following necessary endpoints are not present in the ratified OpenAPI.
+The conversation-read interface is jointly approved for synthetic runtime
+integration. The other proposed wire requirements need joint contract approval
+before backend implementation; the code treats those endpoints as unavailable
+until supplied:
 
 | Method and path | Scope | Required request and response |
 |---|---|---|
 | `POST /internal/v1/platform/authorization/leases/resolve` | `authorization:lease` | Request `{request_id, delegation_jti, subject, conversation_id}` from the verified delegation. Response `{lease_id, request_id, delegation_jti, subject, conversation_id, expires_at}` with exact matching bindings and expiry no later than the delegation. |
-| `GET /internal/v1/platform/conversations/{conversation_id}` | `chat:read` | Response `ConversationRecord` `{conversation_id, created_at, expires_at, revision}` after current owner/session/retention checks. The ID alone must not cross account boundaries. |
+| `GET /internal/v1/platform/conversations/{conversation_id}` | `chat:read` | Required `X-Request-ID` and `X-Authorization-Lease-ID` headers; no body or caller-supplied account ID. Backend loads the trusted lease and checks the request, conversation, delegated subject, purpose, current consent revisions and conversation/session state before returning `ConversationRecord` `{conversation_id, created_at, expires_at, revision}`. |
 | `POST /internal/v1/platform/context` | `context:read` | Request `{request_id, conversation_id, lease_id}`. Response must match `PrivateContextEnvelope` v1: trusted `as_of_utc`, at most 12 periods, 30 symptoms, and 30 bleeding observations, no canonical IDs/notes/dependencies. Backend must bind dependencies to `request_id` and recheck them before protected operations. |
 | `POST /internal/v1/platform/citations/validate` | `sources:validate` | Request `{request_id, conversation_id, citations:[{source_id, source_version, locator, content_sha256}]}`. Response `{request_id, conversation_id, eligible:[same candidate shape]}` containing only candidates whose approval, exact version, retrieved-content eligibility, integrity, hash, and current eligibility pass. |
+
+The AI client sends both conversation-read headers; the backend route and its
+trusted lease enforcement remain unimplemented here.
 
 The lease bootstrap is currently underspecified: ratified recheck requires a
 `lease_id`, but the ratified conversation-create response does not return one

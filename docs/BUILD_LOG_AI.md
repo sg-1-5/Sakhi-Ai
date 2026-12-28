@@ -1,5 +1,26 @@
 # AI build log
 
+### Conversation-read request binding · 2026-12-29
+
+Implemented the jointly approved synthetic conversation-read request binding in
+`ai-service/app/backend_integration.py`. The backend orchestrator now supplies
+the verified delegation's `request_id` and resolved backend `lease_id` to the
+existing conversation GET adapter, which sends them as required
+`X-Request-ID` and `X-Authorization-Lease-ID` headers with the existing
+authenticated `chat:read` credential. No account identifier or request body is
+sent. Updated the integration contract note and added regressions asserting
+the successful request shape and fail-closed behavior when the backend rejects
+missing, expired, request/conversation-mismatched, and cross-account leases.
+The rejection cases use a mocked backend lease-row check; they do not validate
+the absent backend handler.
+
+Verification was blocked by the environment: the focused pytest and Ruff
+commands could not run because neither tool is installed in the available
+Python environments, and installing `requirements-dev.txt` failed because the
+package index could not be resolved. `git diff --check` passed. No backend
+endpoint is implemented in this change, so lease-state rejection itself still
+requires backend integration tests.
+
 ### Sprint 5B · Multilingual semantic retrieval experiment · 2026-12-23
 
 Implemented on `feature/ai-semantic-retrieval`, fast-forwarded to `origin/develop` at `0f8b38b` (`Merge pull request #19`). Confirmed that Sprint 5A is present, but its later PR #19 fixes from `39f8f31` were absent from the merge tree. Carried those fixes into this worktree: rejected review statuses cannot pass `allow_unreviewed`; publisher/version metadata is base64 encoded; abstention answers are application-owned with no citations; and grounded-answer validation uses only context passages that fit the bounded prompt. Context framing reduces delimiter ambiguity but cannot eliminate every prompt injection.
