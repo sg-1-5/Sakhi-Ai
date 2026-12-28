@@ -342,6 +342,62 @@ def test_migration_downgrade_and_reapply() -> None:
     assert "accounts" in inspect(create_engine(MIGRATION_URL)).get_table_names()
 
 
+def test_migration_preserves_legacy_missing_product_type() -> None:
+    _require_disposable_database()
+    command.downgrade(alembic_config(), "20261224_05")
+    engine = create_engine(MIGRATION_URL)
+    owner_id, row_id = uuid.uuid4(), uuid.uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO accounts (id,email,password_hash) VALUES (:id,:email,'synthetic')"
+                ),
+                {"id": owner_id, "email": f"legacy-{owner_id.hex}@example.test"},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO bleeding_observations (id,account_id,date,timezone,product_change_count,window_start,observation_minutes,window_complete) VALUES (:id,:owner,'2020-01-01','UTC',2,'2020-01-01 00:00:00+00',60,true)"
+                ),
+                {"id": row_id, "owner": owner_id},
+            )
+        command.upgrade(alembic_config(), "head")
+        with engine.connect() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT product_type, product_change_count FROM bleeding_observations WHERE id=:id"
+                ),
+                {"id": row_id},
+            ).one() == (None, 2)
+            assert (
+                conn.scalar(
+                    text(
+                        "SELECT convalidated FROM pg_constraint WHERE conname='ck_bleeding_named_product_count'"
+                    )
+                )
+                is False
+            )
+        runtime = create_engine(RUNTIME_URL)
+        try:
+            with pytest.raises(IntegrityError), runtime.begin() as conn:
+                conn.execute(
+                    text(
+                        "UPDATE bleeding_observations SET observation_minutes=61 WHERE id=:id"
+                    ),
+                    {"id": row_id},
+                )
+        finally:
+            runtime.dispose()
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM bleeding_observations WHERE id=:id"), {"id": row_id}
+            )
+            conn.execute(text("DELETE FROM accounts WHERE id=:id"), {"id": owner_id})
+        engine.dispose()
+        command.upgrade(alembic_config(), "head")
+
+
 def test_auth_registration_idempotency_and_conflicts(session: Session) -> None:
     """The runtime role persists one account and one password-free replay record."""
     unique = uuid.uuid4().hex
@@ -1646,6 +1702,50 @@ def test_observation_receipt_timestamp_precedes_delayed_commit(
     session.commit()
     assert (before_commit - receipt.recorded_at).total_seconds() >= 0.9
     assert receipt.expires_at == receipt.recorded_at + timedelta(seconds=604800)
+
+
+def test_observation_timestamp_is_sampled_after_delayed_mutation_flush(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.observation_service import mutate_observation
+
+    owner = new_account(f"flush-delay-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.commit()
+    owner_id = owner.id
+    original_flush = session.flush
+    times = []
+
+    def delayed_flush(*args, **kwargs):
+        session.connection().execute(text("SELECT pg_sleep(1)"))
+        result = original_flush(*args, **kwargs)
+        times.append(session.connection().scalar(text("SELECT clock_timestamp()")))
+        return result
+
+    monkeypatch.setattr(session, "flush", delayed_flush)
+    session.autoflush = False
+    status, _ = mutate_observation(
+        session,
+        "symptoms",
+        "create",
+        owner_id,
+        "synthetic-delayed-flush-key",
+        {
+            "date": date(2020, 1, 1),
+            "timezone": "UTC",
+            "period_id": None,
+            "kind": "pain",
+            "severity": None,
+        },
+        Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32),
+    )
+    assert status == 201
+    assert len(times) == 1
+    receipt = session.scalar(
+        select(ObservationReceipt).where(ObservationReceipt.account_id == owner_id)
+    )
+    assert receipt.recorded_at >= times[0]
+    assert receipt.expires_at - receipt.recorded_at == timedelta(seconds=604800)
 
 
 def test_observation_receipt_and_mutation_rollback_together(session: Session) -> None:

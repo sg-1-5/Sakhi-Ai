@@ -7,9 +7,9 @@ import hmac
 import json
 import secrets
 import time
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from cryptography.exceptions import InvalidTag
@@ -29,7 +29,6 @@ from app.models import (
 ObservationKind = Literal["symptoms", "bleeding"]
 Observation = SymptomObservation | BleedingObservation
 _AAD = b"sakhi-observation-cursor-v1\x00"
-_RECEIPT_SECONDS = 604800
 
 
 class ObservationConflict(ValueError):
@@ -231,20 +230,29 @@ def _store_receipt(
     current_state = (
         state_fingerprint(observation_body(record), settings) if status != 204 else None
     )
-    recorded_at = datetime.now(UTC)
-    session.add(
-        ObservationReceipt(
-            account_id=account_id,
-            operation=operation,
-            idempotency_key=key,
-            request_fingerprint=fingerprint,
-            state_fingerprint=current_state,
-            response_status=status,
-            resource_id=record.id,
-            resource_revision=record.revision if status != 204 else None,
-            recorded_at=recorded_at,
-            expires_at=recorded_at + timedelta(seconds=_RECEIPT_SECONDS),
-        )
+    session.execute(
+        text("""
+            WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AS recorded_at)
+            INSERT INTO observation_receipts
+            (id, account_id, operation, idempotency_key, request_fingerprint,
+             state_fingerprint, response_status, resource_id, resource_revision,
+             recorded_at, expires_at)
+            SELECT CAST(:id AS uuid), CAST(:account_id AS uuid), :operation, :key,
+                   :fingerprint, :state, :status, CAST(:resource_id AS uuid), :revision,
+                   stamp.recorded_at, stamp.recorded_at + interval '604800 seconds'
+            FROM stamp
+        """),
+        {
+            "id": str(uuid4()),
+            "account_id": str(account_id),
+            "operation": operation,
+            "key": key,
+            "fingerprint": fingerprint,
+            "state": current_state,
+            "status": status,
+            "resource_id": str(record.id),
+            "revision": record.revision if status != 204 else None,
+        },
     )
 
 
@@ -294,7 +302,6 @@ def mutate_observation(
         _store_receipt(
             session, account_id, operation, key, fingerprint, status, record, settings
         )
-        session.flush()
         session.commit()
         return status, body
     except IntegrityError:

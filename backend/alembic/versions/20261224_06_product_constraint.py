@@ -15,10 +15,9 @@ def upgrade() -> None:
     op.drop_constraint(
         "ck_bleeding_named_product_count", "bleeding_observations", type_="check"
     )
-    op.create_check_constraint(
-        "ck_bleeding_named_product_count",
-        "bleeding_observations",
-        "product_change_count IS NULL OR (product_type IS NOT NULL AND product_type IN ('pad', 'tampon', 'cup', 'disc'))",
+    # Preserve legacy rows; PostgreSQL enforces NOT VALID checks on new/updated rows.
+    op.execute(
+        "ALTER TABLE bleeding_observations ADD CONSTRAINT ck_bleeding_named_product_count CHECK (product_change_count IS NULL OR (product_type IS NOT NULL AND product_type IN ('pad', 'tampon', 'cup', 'disc'))) NOT VALID"
     )
 
 
