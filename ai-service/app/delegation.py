@@ -293,7 +293,7 @@ class DelegationVerifier:
         scopes = [item[0] for item in result]
         if scopes != sorted(scopes) or len(set(scopes)) != len(scopes):
             raise ValueError("Consent vector must be sorted and unique.")
-        if set(scopes) != {"ai_chat", "conversation_retention"}:
+        if not {"ai_chat", "conversation_retention"}.issubset(scopes):
             raise ValueError("Persistent chat consent is required.")
         return tuple(result)
 

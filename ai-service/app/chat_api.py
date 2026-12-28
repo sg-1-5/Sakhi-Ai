@@ -192,6 +192,14 @@ async def post_chat_message(
         runtime = getattr(state, "chat_runtime", None)
         if runtime is not None:
             reply = await runtime.invoke(delegation, message)
+        elif delegation is not None and not getattr(
+            state, "allow_stateless_signed_chat_for_tests", False
+        ):
+            raise ChatHTTPError(
+                503,
+                "unavailable",
+                "The authorized chat runtime is unavailable.",
+            )
         else:
             reply = await generate_chat_reply(
                 message, provider, status=state.chat_reply_status, session=session

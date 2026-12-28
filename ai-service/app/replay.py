@@ -1,7 +1,9 @@
+import math
 import re
 from enum import Enum, auto
 from threading import Lock
 from typing import Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 
@@ -73,6 +75,12 @@ class PostgresReplayStore:
     def reserve(
         self, issuer: str, token_id: UUID, *, expires_at: int, now: float
     ) -> Reservation:
+        if not isinstance(issuer, str) or not issuer or len(issuer) > 200:
+            raise ValueError("Invalid replay issuer.")
+        if not math.isfinite(now) or type(expires_at) is not int:
+            raise ValueError("Invalid replay reservation time.")
+        if expires_at <= now:
+            return Reservation.EXPIRED
         connection = self._connection_factory()
         try:
             cursor = connection.cursor()
@@ -95,3 +103,56 @@ class PostgresReplayStore:
             raise
         finally:
             connection.close()
+
+
+def create_postgres_replay_store(
+    database_url: str,
+    *,
+    table: str = "integration.ai_replay_reservations",
+    connect_timeout_seconds: int = 2,
+    statement_timeout_ms: int = 2000,
+    lock_timeout_ms: int = 1500,
+) -> PostgresReplayStore:
+    """Build the production DB-API adapter from a restricted runtime DSN.
+
+    This function never creates its schema or table. The platform migration
+    owner provisions the shared table and grants only SELECT/INSERT/DELETE to
+    the AI runtime role.
+    """
+    if not isinstance(database_url, str) or not database_url:
+        raise ValueError("Replay database URL is required.")
+    try:
+        normalized_url = database_url.replace(
+            "postgresql+psycopg://", "postgresql://", 1
+        )
+        parsed = urlsplit(normalized_url)
+        if parsed.scheme != "postgresql":
+            raise ValueError
+        if not parsed.hostname or not parsed.path.strip("/") or not parsed.username:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError("Replay database URL must target PostgreSQL.") from None
+    if not 1 <= connect_timeout_seconds <= 10:
+        raise ValueError("Invalid replay database connection timeout.")
+    if not 100 <= statement_timeout_ms <= 10_000:
+        raise ValueError("Invalid replay database statement timeout.")
+    if not 100 <= lock_timeout_ms <= statement_timeout_ms:
+        raise ValueError("Invalid replay database lock timeout.")
+    # Validate the table before the first network operation.
+    PostgresReplayStore(lambda: None, table=table)
+
+    def connect():
+        import psycopg
+
+        options = (
+            f"-c statement_timeout={statement_timeout_ms} "
+            f"-c lock_timeout={lock_timeout_ms}"
+        )
+        return psycopg.connect(
+            normalized_url,
+            connect_timeout=connect_timeout_seconds,
+            application_name="sakhi-ai-replay",
+            options=options,
+        )
+
+    return PostgresReplayStore(connect, table=table)

@@ -1,6 +1,13 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+from time import time
 from uuid import uuid4
 
-from app.replay import PostgresReplayStore, Reservation
+from app.replay import (
+    PostgresReplayStore,
+    Reservation,
+    create_postgres_replay_store,
+)
 
 
 class CursorDouble:
@@ -76,3 +83,64 @@ def test_shared_store_rejects_sql_identifier_injection():
         assert "Invalid replay table" in str(error)
     else:
         raise AssertionError("unsafe replay table name was accepted")
+
+
+def test_actual_postgres_replay_is_shared_and_runtime_role_is_narrow():
+    database_url = os.getenv("TEST_REPLAY_DATABASE_URL")
+    if not database_url:
+        import pytest
+
+        pytest.skip("TEST_REPLAY_DATABASE_URL is not configured")
+
+    import psycopg
+
+    table = os.getenv("TEST_REPLAY_TABLE", "integration.ai_replay_reservations")
+    expected_role = os.getenv("TEST_REPLAY_DATABASE_ROLE")
+    store = create_postgres_replay_store(database_url, table=table)
+    with (
+        psycopg.connect(
+            database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+        ) as connection,
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "SELECT current_user, "
+            "has_table_privilege(current_user, %s, 'SELECT'), "
+            "has_table_privilege(current_user, %s, 'INSERT'), "
+            "has_table_privilege(current_user, %s, 'DELETE'), "
+            "has_table_privilege(current_user, %s, 'UPDATE'), "
+            "has_table_privilege(current_user, %s, 'TRUNCATE')",
+            (table, table, table, table, table),
+        )
+        role, can_select, can_insert, can_delete, can_update, can_truncate = (
+            cursor.fetchone()
+        )
+    if expected_role:
+        assert role == expected_role
+    assert can_select and can_insert and can_delete
+    assert not can_update and not can_truncate
+
+    issuer, token_id = "sakhi-backend", uuid4()
+    expiration = int(time()) + 60
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        outcomes = list(
+            workers.map(
+                lambda _index: store.reserve(
+                    issuer, token_id, expires_at=expiration, now=time()
+                ),
+                range(16),
+            )
+        )
+    assert outcomes.count(Reservation.RESERVED) == 1
+    assert outcomes.count(Reservation.REPLAYED) == 15
+
+    expiring = uuid4()
+    now = time()
+    assert (
+        store.reserve(issuer, expiring, expires_at=int(now) + 1, now=now)
+        is Reservation.RESERVED
+    )
+    assert (
+        store.reserve(issuer, expiring, expires_at=int(now) + 30, now=now + 2)
+        is Reservation.RESERVED
+    )
