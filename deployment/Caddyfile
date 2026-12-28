@@ -2,7 +2,7 @@
     basic_auth {
         {$DEMO_BASIC_USER} {$DEMO_BASIC_HASH}
     }
-    @registration path /api/v1/auth/register /register
+    @registration path /api/v1/auth/register /register /chat /notifications
     respond @registration 403
     reverse_proxy frontend:3000
 }

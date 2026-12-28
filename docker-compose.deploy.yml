@@ -42,6 +42,7 @@ services:
       CYCLE_HISTORY_ACTIVE_KEY_ID: ${CYCLE_HISTORY_ACTIVE_KEY_ID:?required}
       AUTH_ALLOWED_ORIGINS: https://${DEMO_HOST:?required}
       ENVIRONMENT: production
+      SAKHI_DEMO_MODE: "true"
     networks: [app, data]
     depends_on:
       postgres:

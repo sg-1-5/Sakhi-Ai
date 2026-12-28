@@ -15,6 +15,7 @@ type Draft = {
   product: string; changes: string; windowStart: string; minutes: string; complete: string;
 };
 const pageSize = 8;
+const demoMode = process.env.NEXT_PUBLIC_SAKHI_DEMO_MODE === "true";
 const localZone = () => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; }
   catch { return "UTC"; }
@@ -212,7 +213,7 @@ export default function Observations({ session, periods, onUnauthorized }: {
     {notice && <p className="notice success" role="status">{notice}</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
     <div className="observations-grid">
-      <form className="observation-form" onSubmit={save}>
+      {!demoMode && <form className="observation-form" onSubmit={save}>
         <h3>{editing ? "Correct observation" : "New observation"}</h3>
         <label htmlFor="observation-date">Observation date</label><input id="observation-date" type="date" required value={draft.date} onChange={event => setField("date", event.target.value)} />
         <label htmlFor="observation-zone">IANA time zone</label><input id="observation-zone" required maxLength={64} value={draft.timezone} onChange={event => setField("timezone", event.target.value)} />
@@ -231,7 +232,7 @@ export default function Observations({ session, periods, onUnauthorized }: {
           <label htmlFor="window-complete">Window complete {windowRequired ? "(required)" : "(optional)"}</label><select id="window-complete" value={draft.complete} required={windowRequired} onChange={event => setField("complete", event.target.value)}><option value="">Unreported</option><option value="false">No, partial coverage</option><option value="true">Yes, complete coverage</option></select>
         </>}
         <div className="edit-buttons"><button className="button button-primary" disabled={busy}>{busy ? "Saving…" : editing ? "Save correction" : "Save observation"}</button>{editing && <button type="button" className="button button-outline" onClick={() => { setEditing(null); setDraft(blank()); }}>Cancel</button>}</div>
-      </form>
+      </form>}
       <div className="observation-history" aria-live="polite"><h3>{kind === "symptoms" ? "Symptom" : "Bleeding"} history</h3>
         {loading && <p role="status">Loading observations…</p>}
         {!loading && page?.items.length === 0 && <p className="empty-state">No observations recorded here yet. Missing observations do not mean nothing happened.</p>}
@@ -241,7 +242,7 @@ export default function Observations({ session, periods, onUnauthorized }: {
           const bleeding = observation as BleedingInput;
           return <li className="period-item" key={item.id}><div className="period-body"><div className="period-row"><h4>{display(observation.date)}</h4><span className="status-pill complete">Revision {item.revision}</span></div>
             {kind === "symptoms" ? <p>{symptom.kind} · Severity {symptom.severity === undefined ? "unreported" : symptom.severity}</p> : <p>Flow {bleeding.flow ?? "unreported"} · Overflow {bleeding.overflow === undefined ? "unreported" : bleeding.overflow ? "yes" : "no"} · Leakage {bleeding.leakage_count ?? "unreported"} · {bleeding.product_type ?? "Product unreported"} replacements {bleeding.product_change_count ?? "unreported"}{bleeding.window_start ? ` · Window ${bleeding.window_start}, ${bleeding.observation_minutes} minutes (${bleeding.window_complete ? "complete" : "partial"})` : ""}</p>}
-            <div className="period-actions"><button type="button" onClick={() => { setEditing(item); setDraft(draftFromItem(item)); setError(""); }}>Correct</button><button type="button" className="danger-link" onClick={() => void remove(item)}>Delete</button></div>
+            {!demoMode && <div className="period-actions"><button type="button" onClick={() => { setEditing(item); setDraft(draftFromItem(item)); setError(""); }}>Correct</button><button type="button" className="danger-link" onClick={() => void remove(item)}>Delete</button></div>}
           </div></li>;
         })}</ol>}
         <div className="pagination"><button type="button" className="button button-outline" disabled={loading || pageNumbers[kind] === 0} onClick={() => void previousPage()}>Previous</button><span>Observation page {pageNumbers[kind] + 1}</span><button type="button" className="button button-outline" disabled={loading || !page?.next_cursor} onClick={() => void nextPage()}>Next</button></div>
