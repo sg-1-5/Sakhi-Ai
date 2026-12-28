@@ -7,7 +7,7 @@ transaction ends and must never be held across an inference or network call.
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -95,3 +95,73 @@ def recheck_authorization(
         if current_revision != revision:
             raise AuthorizationDenied
     return result
+
+
+def recheck_lease(
+    db: Session,
+    settings: Settings,
+    *,
+    lease_id: UUID,
+    request_id: UUID,
+    delegation_jti: UUID,
+    account_id: UUID,
+    conversation_id: UUID,
+    expected_consent: tuple[tuple[str, int, str], ...],
+) -> None:
+    """Recheck a stored chat lease; caller must authenticate the service separately.
+
+    This is an internal primitive, not an HTTP endpoint. It must be called in a
+    short transaction and never held across network access or inference.
+    """
+    if not settings.synthetic_ai_enabled:
+        raise AuthorizationDenied
+    lock_subject_authorization(db, account_id, settings.consent_lock_timeout_seconds)
+    row = db.execute(
+        text("""
+            SELECT l.session_id, l.consent_vector
+            FROM ai_authorization_leases AS l
+            JOIN ai_conversations AS c
+              ON c.id = l.conversation_id AND c.account_id = l.account_id
+            WHERE l.id = :lease_id AND l.request_id = :request_id
+              AND l.delegation_jti = :delegation_jti AND l.account_id = :account_id
+              AND l.conversation_id = :conversation_id AND l.revoked_at IS NULL
+              AND l.expires_at > clock_timestamp() AND c.deleted_at IS NULL
+              AND c.expires_at > clock_timestamp()
+        """),
+        {
+            "lease_id": lease_id,
+            "request_id": request_id,
+            "delegation_jti": delegation_jti,
+            "account_id": account_id,
+            "conversation_id": conversation_id,
+        },
+    ).one_or_none()
+    if row is None:
+        raise AuthorizationDenied
+    try:
+        vector = tuple(
+            (entry["scope"], entry["revision"], entry["policy_version"])
+            for entry in row.consent_vector
+        )
+    except (KeyError, TypeError):
+        raise AuthorizationDenied from None
+    if vector != expected_consent:
+        raise AuthorizationDenied
+    dependencies = tuple(
+        (entry.record_kind, entry.record_id, entry.revision)
+        for entry in db.execute(
+            text(
+                "SELECT record_kind, record_id, revision FROM ai_context_dependencies WHERE lease_id = :lease_id"
+            ),
+            {"lease_id": lease_id},
+        )
+    )
+    recheck_authorization(
+        db,
+        settings,
+        account_id=account_id,
+        session_id=row.session_id,
+        scopes=frozenset(entry[0] for entry in vector),
+        expected_consent=vector,
+        dependencies=dependencies,
+    )

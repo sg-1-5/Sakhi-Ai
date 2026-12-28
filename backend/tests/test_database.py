@@ -402,7 +402,12 @@ def test_synthetic_context_limits_ownership_and_missing_values(
 def test_synthetic_authorization_rechecks_consent_and_dependencies(
     session: Session,
 ) -> None:
-    from app.ai_authorization import AuthorizationDenied, recheck_authorization
+    from app.ai_authorization import (
+        AuthorizationDenied,
+        recheck_authorization,
+        recheck_lease,
+    )
+    from app.ai_conversations import create_conversation
 
     owner = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
     other = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
@@ -446,6 +451,56 @@ def test_synthetic_authorization_rechecks_consent_and_dependencies(
         expected_consent=vector,
         dependencies=(("period", period.id, period.revision),),
     )
+    conversation = create_conversation(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser_session.id,
+        consent=vector,
+    )
+    assert conversation["expires_at"] - conversation["created_at"] == timedelta(days=30)
+    assert conversation["revision"] == 1
+    conversation_id = conversation["conversation_id"]
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session_id, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner.id,
+            "conversation": conversation_id,
+            "request": request_id,
+            "jti": jti,
+            "session_id": browser_session.id,
+            "vector": json.dumps(
+                [
+                    {"scope": scope, "revision": revision, "policy_version": policy}
+                    for scope, revision, policy in vector
+                ]
+            ),
+            "expiry": datetime.now(UTC) + timedelta(minutes=1),
+        },
+    )
+    session.execute(
+        text(
+            "INSERT INTO ai_context_dependencies (lease_id, record_kind, record_id, revision) VALUES (:lease, 'period', :record, :revision)"
+        ),
+        {"lease": lease_id, "record": period.id, "revision": period.revision},
+    )
+    lease_args = {
+        "lease_id": lease_id,
+        "request_id": request_id,
+        "delegation_jti": jti,
+        "account_id": owner.id,
+        "conversation_id": conversation_id,
+        "expected_consent": vector,
+    }
+    recheck_lease(session, settings, **lease_args)
+    with pytest.raises(AuthorizationDenied):
+        recheck_lease(
+            session, settings, **{**lease_args, "delegation_jti": uuid.uuid4()}
+        )
     with pytest.raises(AuthorizationDenied):
         recheck_authorization(session, settings, **{**kwargs, "account_id": other.id})
     with pytest.raises(AuthorizationDenied):
@@ -478,6 +533,8 @@ def test_synthetic_authorization_rechecks_consent_and_dependencies(
     session.flush()
     with pytest.raises(AuthorizationDenied):
         recheck_authorization(session, settings, **kwargs, expected_consent=vector)
+    with pytest.raises(AuthorizationDenied):
+        recheck_lease(session, settings, **lease_args)
     session.rollback()
 
 

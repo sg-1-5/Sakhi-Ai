@@ -74,6 +74,15 @@ def assemble_context(
             .limit(30)
         )
         for record in rows:
+            # Revision 06 preserves pre-existing rows with an ambiguous product.
+            # Never transmit their counts as comparable named-product evidence.
+            if record.product_change_count is not None and record.product_type not in {
+                "pad",
+                "tampon",
+                "cup",
+                "disc",
+            }:
+                raise ValueError("context contains an unsupported observation")
             zone = ZoneInfo(record.timezone)
             item = {"date": record.date.isoformat(), "timezone": record.timezone}
             for field in (
