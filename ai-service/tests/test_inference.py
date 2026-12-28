@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -145,7 +146,9 @@ def test_ollama_fails_closed_without_preflight_input_bound(limits):
         ) as provider:
             session = InferenceSession(InferenceBudget(**limits), metrics)
             with pytest.raises(BudgetExhausted):
-                await session.dispatch(provider.prepare_chat(GENERAL))
+                await session.dispatch(
+                    replace(provider.prepare_chat(GENERAL), input_upper_bound=None)
+                )
         assert metrics.snapshot().counters == {"budget_exhaustion": 1}
 
     asyncio.run(run())

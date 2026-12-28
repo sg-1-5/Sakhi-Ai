@@ -1870,3 +1870,29 @@ pending-ADR-010 wording. No clinical predictions, real-user processing, live
 delivery, push, merge or deployment occurred. Combined PR readiness remains
 blocked on joint ADR-011 approval and actual Person 2 interface implementation
 and integration testing.
+
+### AI runtime implementation on `feature/ai-runtime-integration` · 2026-12-28
+
+Implemented exact request-bound delegation validation for the ratified ADR-011
+claims: RS256 protected header, exact claim set, consent revision vector, method,
+path, body digest, idempotency key, conversation binding and expiry/skew. Added
+an injectable shared PostgreSQL replay reservation adapter. Wired the verified
+HTTP route to an injectable orchestration adapter with pre-context and
+pre-response authorization checks. Added 3,072/1,024/4,096 default model token
+ceilings and conservative prompt accounting for the existing local Ollama
+provider. No backend, frontend, contract or database migration files changed.
+
+The backend-owned lease/context/conversation/memory/purge/citation interfaces
+and shared replay table are not implemented in this branch. The normal app
+continues to fail closed because it has no trusted delegation configuration;
+the injected orchestration path is for synthetic integration doubles. Runtime
+structured citations remain disabled at the HTTP boundary until backend source
+approval/recheck data is supplied. These are explicit cross-service blockers.
+
+Verification: `python -m pytest -q -p no:cacheprovider` from `ai-service/`
+passed (**671 passed**); `python -m unittest discover -s contracts -v` passed
+(**5 passed**); all seven offline demonstrations, `python evaluate_rag.py`, and
+`python -m app.final_acceptance_eval` passed using synthetic fixtures. Ruff
+check and format check passed; `python -m pip check` reported no broken
+requirements. The local review environment was populated from the already
+declared `ai-service/requirements-dev.txt`; no models were downloaded.

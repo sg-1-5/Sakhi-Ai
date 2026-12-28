@@ -127,5 +127,6 @@ def ollama_profile(settings: OllamaSettings) -> ProviderProfile:
         structured_output=True,
         output_limit=settings.max_output_tokens,
         reports_usage=True,
+        verified_preflight=True,
         timeout_seconds=settings.timeout_seconds,
     )

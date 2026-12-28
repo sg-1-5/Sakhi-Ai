@@ -1,61 +1,86 @@
-# AI runtime integration checkpoint
+# Synthetic AI runtime integration checkpoint
 
-## Approval boundary
+## Ratified contract boundary
 
-The requested feature branch remains at orchestration commit `3ee7fdb`. Cached
-`origin/develop` at `fb07079` was verified to contain PR #23 and PR #31; no
-develop merge was made. The existing orchestration facade and its tests are
-preserved.
+ADR-011 is ratified contract-only in PR #33 and merged at `origin/develop`.
+The active `aiChat` OpenAPI DTO was not edited. The AI request verifier now
+requires the exact ratified delegation claim set and checks RS256 header/key,
+issuer, audience, actor, subject, scope, purpose, sorted consent revisions,
+request and conversation UUIDs, method, path, exact transmitted-body SHA-256,
+and idempotency key before atomic replay reservation. It allows the ratified
+60-second maximum lifetime and five-second clock skew. Invalid or unavailable
+authorization and replay storage fail closed.
 
-ADR-010's observation meanings are ratified. They govern synthetic symptom and
-bleeding analytics: omission remains unknown; explicit zero, false, and
-`flow: unknown` remain distinct; count and overflow comparisons require valid
-complete windows; named product counts remain scoped to actual replacement
-events; and date-only same-day observations have no inferred order.
+`PostgresReplayStore` provides an atomic unique-insert adapter over an injected
+restricted DB-API connection. The shared table identifier is explicitly supplied;
+this branch does not create or migrate a shared replay table. Person 2 must supply
+the agreed table and credentials. The existing in-memory store remains for
+isolated tests only.
 
-ADR-011 is still pending separate joint approval. Its new purpose registry,
-consent revision vector, body-bound delegation claims, cross-worker replay
-store, platform-owned context/conversation/memory routes, purge behavior and
-reminder scheduling are proposals. The active `aiChat` DTO and existing
-runtime behavior remain in force. No draft schema or proposed purpose is
-activated here.
+## AI-owned runtime work
 
-## Implemented AI-owned behavior
+The authenticated chat route can invoke `OrchestratedChatRuntime`, which wraps
+the existing `SyntheticOrchestrator`, maps verified account and conversation
+identifiers to opaque synthetic-only scopes, and rechecks authorization before
+context use and before response release. The existing facade retains deterministic
+urgent-first routing, structured tool allowlists, consent checks, governed
+retrieval, deterministic cycle/symptom/bleeding analytics, memory isolation,
+planning-only reminders, bounded inference, and safe provider fallback. Chat
+responses never accept model-authored proposal or citation metadata.
 
-`app/orchestration.py` composes current-input urgent-first routing, strict
-structured tool execution, bounded inference, existing governed retrieval and
-citation checks, cycle/symptom/bleeding analytics, monitoring, planning-only
-reminders, and conversation memory retrieval. Its adapters are injectable
-synthetic test doubles. Identity is supplied by the test harness, memory
-results are checked against the exact owner and conversation, and authorization
-is rechecked before inference and response release. It has no persistence,
-message-write, delivery or canonical database adapter.
+The default shipped app still has no delegation key/replay-store configuration
+and denies HTTP chat. Runtime is enabled only by explicitly injected test or
+coordinated integration adapters. No canonical table access, transcript writes,
+memory writes, reminder delivery or external provider call was added. Current
+context and memory interfaces remain injectable test seams, not backend service
+clients. Structured citations remain empty at the HTTP boundary until the
+backend citation approval/recheck interface is available. Unfinished cross-service
+capabilities therefore remain disabled.
 
-The normal authenticated HTTP route remains on the current `ChatInput` /
-`ChatReply` path. The application does not install a verifier by default, so
-requests fail closed unless an isolated test app supplies one. The old verifier
-and in-memory replay store retain their existing profile and are not represented
-as the unratified ADR-011 profile.
+Inference defaults enforce 3,072 input, 1,024 output and 4,096 combined token
+ceilings. Smaller configured Ollama context/output ceilings reduce the effective
+budget. Ollama accounting uses UTF-8 byte length plus schema bytes and fixed
+provider overhead as a conservative upper bound; if the bound exceeds the
+effective budget, dispatch is refused. This may reject long non-ASCII inputs
+before the character limit. The current user message and system safety prompt
+are never trimmed. No tokenizer model was downloaded.
 
-## Verification coverage and gaps
+## Verification
 
-| Requested area | Verified existing coverage | Cross-service status |
-| --- | --- | --- |
-| Invalid, expired and replayed delegation | Signed-token tests cover malformed claims/signatures, expiry, replay, rotation overlap and unavailable replay storage. | Existing local verifier profile only. |
-| Request substitution | Bounded-body and strict DTO tests cover malformed or oversized input. | Exact transmitted-body-to-token binding is absent and blocked by pending ADR-011. |
-| Cross-account/conversation isolation | Memory unit and orchestration tests cover owner, conversation, expiry, deletion, withdrawal and cross-conversation result rejection. | Process-local synthetic adapters only. |
-| Consent withdrawal races | Memory and orchestration tests withdraw during search/generation and block stale output. | No backend authorization-recheck interface is ratified or available. |
-| Context bounds and observation validation | History adapter caps at 12; strict analytics tests cover missing/zero/false/unknown, complete windows, named products and chronology. | Test fixtures only; no backend context endpoint is integrated. |
-| Citation forgery and source withdrawal | Retrieval tests reject forged chunk/body/source metadata and recheck withdrawn sources before rendering. | Governed local synthetic source registry only. |
-| Provider failure and timeout | Chat, inference and orchestration tests verify cancellation, late-result rejection and safe fallback. | No live provider is used by these tests. |
-| Memory expiry and deletion | Memory tests cover expiry, delete, invalidation and authorization rechecks. | Existing process-local memory only; approved retention/purge interface is unavailable. |
-| Reminder cancellation | Local planner and mock delivery tests cover consent cancellation, expiry and duplicate execution. | Planning only; no scheduler or external delivery. |
-| Unauthorized external calls | Mock provider and offline demonstrations run without network calls; no notification transport exists. | No production external-call integration. |
+Executed in the requested AI worktree after installing its declared
+`requirements-dev.txt` into the local review interpreter:
 
-Exact request-body binding, shared atomic replay storage, backend signing and
-rotation, purpose-specific consent, backend-owned bounded context and memory,
-authorization rechecks, durable retention/purge, and combined-service race tests
-remain blocked until ADR-011 is jointly ratified and Person 2 interfaces are
-available. These gaps prevent claiming combined PR readiness or full
-cross-service verification. No clinical predictions or real-user processing
-are enabled.
+| Check | Result |
+|---|---|
+| `python -m pytest -q -p no:cacheprovider` from `ai-service/` | 671 passed |
+| `python -m unittest discover -s contracts -v` from repository root | 5 passed |
+| `python -m ruff check --no-cache .` | Passed |
+| `python -m ruff format --check --no-cache .` | 92 files already formatted |
+| `python -m pip check` | No broken requirements |
+| Seven existing offline synthetic demonstrations | All exited successfully |
+| `python evaluate_rag.py` | Passed; keyword baseline, no model loaded |
+| `python -m app.final_acceptance_eval` | Passed; 270 synthetic retrieval executions |
+
+Delegation tests cover request-body substitution, exact claims, signatures,
+expiry/skew, consent vectors, replay conflict, unavailable storage, and bounded
+request bodies. Runtime adapter tests cover owner/conversation isolation and
+authorization withdrawal before response release. Existing orchestration tests
+cover context changes, consent withdrawal during inference, provider failures,
+citation/source eligibility, observation semantics, memory scope, and reminder
+planning.
+
+## Cross-service dependencies still needed
+
+- Backend-issued keys and rotation configuration, the shared PostgreSQL replay
+  table/migration, and restricted service credentials.
+- Backend service client with private authenticated transport, authorization
+  lease issuance and rechecks at context read, inference/tool execution, turn
+  persistence and response release.
+- Backend-owned conversation/context/memory interfaces, persistence and receipt
+  semantics, consent withdrawal and purge processing, citation eligibility
+  rechecks, and reminder scheduling mock interface.
+- Coordinated activation/conformance tests for the ratified runtime DTO. No
+  shared contract file or Person 2-owned file was changed here.
+
+No real health-data processing, clinical use, live notification delivery, push,
+merge or deployment is enabled or authorized by this checkpoint.

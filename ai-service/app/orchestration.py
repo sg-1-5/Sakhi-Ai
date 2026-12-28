@@ -215,7 +215,17 @@ class SyntheticOrchestrator:
         self._memory = memory
         self._governed_retrieval = governed_retrieval
         self._enabled_tools = enabled_tools
-        self._budget = budget
+        self._budget = (
+            budget
+            if budget is not None
+            else InferenceBudget(
+                max_calls=5,
+                max_input_tokens=3072,
+                max_output_tokens=1024,
+                max_total_tokens=4096,
+                max_duration_seconds=2.0,
+            )
+        )
         self._prices = prices
         self.metrics = metrics
 

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.chat import ProviderUnavailable, generate_chat_reply
 from app.chat_api import get_chat_provider, require_chat_delegation
 from app.chat_schemas import ChatInput, MockChatReply
+from app.inference import InferenceCall, ProviderReply, TokenCount
 from app.main import app, create_app
 from app.providers import ChatProvider
 
@@ -150,6 +151,21 @@ def test_provider_can_be_substituted(isolated_app) -> None:
         async def generate(self, content: str, /) -> str:
             assert content == FIXTURE["request"]["content"]
             return "Substituted synthetic response."
+
+        def prepare_chat(self, content: str, /) -> InferenceCall:
+            async def send(_output_limit):
+                return ProviderReply(
+                    await self.generate(content), TokenCount(12), TokenCount(4)
+                )
+
+            return InferenceCall(
+                "synthetic",
+                "test-double",
+                send,
+                input_upper_bound=64,
+                output_limit=128,
+                local=True,
+            )
 
     override_provider(isolated_app, SyntheticProvider())
     response = post_chat(

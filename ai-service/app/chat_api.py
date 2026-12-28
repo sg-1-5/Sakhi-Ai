@@ -13,6 +13,7 @@ from app.inference import InferenceSession
 from app.inference_metrics import WorkflowOutcome
 from app.providers import ChatProvider
 from app.request_body import InvalidChatBody, read_bounded_body
+from app.runtime_adapter import ChatRuntimeUnavailable
 
 router = APIRouter()
 
@@ -55,8 +56,35 @@ async def require_chat_delegation(request: Request) -> TrustedChatContext:
             401, "unauthenticated", "A verified service delegation is required."
         )
 
+    idempotency_key = request.headers.get("Idempotency-Key", "")
+    if not 16 <= len(idempotency_key) <= 128:
+        raise ChatHTTPError(
+            422, "invalid_input", "A valid Idempotency-Key is required."
+        )
+    media_type = (
+        request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    )
+    if media_type != "application/json":
+        raise ChatHTTPError(
+            422, "invalid_input", "Expected an application/json request."
+        )
     try:
-        return verifier.verify_authorization(request.headers.getlist("authorization"))
+        body = await read_bounded_body(request)
+    except InvalidChatBody:
+        raise ChatHTTPError(
+            422, "invalid_input", "The chat request is invalid."
+        ) from None
+
+    try:
+        context = verifier.verify_authorization(
+            request.headers.getlist("authorization"),
+            method=request.method,
+            path=request.url.path,
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+        request.state.chat_body = body
+        return context
     except DelegationError as error:
         status, message = {
             "unauthenticated": (401, "A verified service delegation is required."),
@@ -69,17 +97,12 @@ async def require_chat_delegation(request: Request) -> TrustedChatContext:
 
 async def parse_chat_input(
     request: Request,
-    _delegation: Annotated[TrustedChatContext, Depends(require_chat_delegation)],
+    delegation: Annotated[TrustedChatContext, Depends(require_chat_delegation)],
 ) -> ChatInput:
-    # Read the body only after the delegation dependency succeeds.
     key = request.headers.get("Idempotency-Key", "")
     if not 16 <= len(key) <= 128:
         raise ChatHTTPError(
             422, "invalid_input", "A valid Idempotency-Key is required."
-        )
-    if "X-Action-Grant" in request.headers:
-        raise ChatHTTPError(
-            422, "invalid_input", "Action grants are unsupported in this chat mode."
         )
     media_type = (
         request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
@@ -88,10 +111,26 @@ async def parse_chat_input(
         raise ChatHTTPError(
             422, "invalid_input", "Expected an application/json request."
         )
-
+    if "X-Action-Grant" in request.headers:
+        raise ChatHTTPError(
+            422, "invalid_input", "Action grants are unsupported in this chat mode."
+        )
     try:
-        return ChatInput.model_validate_json(await read_bounded_body(request))
-    except (InvalidChatBody, ValidationError):
+        body = getattr(request.state, "chat_body", None)
+        if body is None:
+            body = await read_bounded_body(request)
+        message = ChatInput.model_validate_json(body)
+        if delegation is None:
+            return message
+        if (
+            message.conversation_id is not None
+            and message.conversation_id != delegation.conversation_id
+        ):
+            raise ValueError("Conversation binding mismatch.")
+        return message.model_copy(
+            update={"conversation_id": delegation.conversation_id}
+        )
+    except (AttributeError, ValidationError, ValueError):
         raise ChatHTTPError(
             422, "invalid_input", "The chat request is invalid."
         ) from None
@@ -109,6 +148,7 @@ async def get_chat_provider(request: Request) -> ChatProvider:
 )
 async def post_chat_message(
     message: Annotated[ChatInput, Depends(parse_chat_input)],
+    delegation: Annotated[TrustedChatContext | None, Depends(require_chat_delegation)],
     provider: Annotated[ChatProvider, Depends(get_chat_provider)],
     request: Request,
     response: Response,
@@ -122,10 +162,18 @@ async def post_chat_message(
         session = InferenceSession(
             state.inference_budget, metrics, prices=state.inference_prices
         )
-        reply = await generate_chat_reply(
-            message, provider, status=state.chat_reply_status, session=session
-        )
+        runtime = getattr(state, "chat_runtime", None)
+        if runtime is not None:
+            reply = await runtime.invoke(delegation, message)
+        else:
+            reply = await generate_chat_reply(
+                message, provider, status=state.chat_reply_status, session=session
+            )
         outcome = "success"
+    except ChatRuntimeUnavailable:
+        raise ChatHTTPError(
+            503, "unavailable", "Chat authorization or runtime is unavailable."
+        ) from None
     except asyncio.CancelledError:
         outcome = "cancelled"
         raise

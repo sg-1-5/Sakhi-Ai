@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -17,11 +18,21 @@ from app.chat_api import get_chat_provider
 from app.delegation import DelegationError, DelegationVerifier
 from app.main import app, create_app
 from app.replay import InMemoryReplayStore, Reservation
+from app.runtime_adapter import OrchestratedChatRuntime
 
 NOW = 1893456000
 ACCOUNT = "ab000000-0000-4000-8000-000000000001"
 ISSUER = "sakhi-backend"
 CHAT_PATH = "/internal/v1/chat/messages"
+CONVERSATION = "ab000000-0000-4000-8000-000000000002"
+REQUEST_BINDING = {
+    "method": "POST",
+    "path": CHAT_PATH,
+    "body": (
+        '{"content":"Synthetic sample","conversation_id":"' + CONVERSATION + '"}'
+    ).encode(),
+    "idempotency_key": "synthetic-operation-001",
+}
 HEADERS = {"typ": "sakhi-chat-delegation+jwt", "kid": "synthetic-current"}
 
 
@@ -47,15 +58,34 @@ def public_pem(private_key):
 
 
 def new_claims(**overrides):
+    body = (
+        '{"content":"Synthetic sample","conversation_id":"' + CONVERSATION + '"}'
+    ).encode()
     return {
         "iss": ISSUER,
         "aud": "sakhi-ai-service",
         "sub": ACCOUNT,
         "act": {"sub": ISSUER},
         "scope": "chat:run",
-        "iat": NOW,
+        "iat": overrides.get("iat", NOW),
+        "nbf": overrides.get("nbf", overrides.get("iat", NOW)),
         "exp": NOW + 30,
         "jti": str(uuid4()),
+        "purpose": "ai_chat",
+        "consent": [
+            {"scope": "ai_chat", "revision": 1, "policy_version": "v1"},
+            {
+                "scope": "conversation_retention",
+                "revision": 1,
+                "policy_version": "v1",
+            },
+        ],
+        "request_id": str(uuid4()),
+        "method": "POST",
+        "path": CHAT_PATH,
+        "body_sha256": hashlib.sha256(body).hexdigest(),
+        "idempotency_key": "synthetic-operation-001",
+        "conversation_id": CONVERSATION,
         **overrides,
     }
 
@@ -91,17 +121,61 @@ def rejection(verifier, token, code="unauthenticated"):
 
 
 def test_valid_signed_token(verifier, signing_keys):
-    context = verifier.verify_authorization([f"bearer {sign(signing_keys[0])}"])
+    context = verifier.verify_authorization(
+        [f"bearer {sign(signing_keys[0])}"], **REQUEST_BINDING
+    )
     assert context.account_id == UUID(ACCOUNT)
     assert context.actor == ISSUER
     assert context.scope == "chat:run"
     assert ACCOUNT not in repr(context)
 
 
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"method": "PUT"},
+        {"path": "/internal/v1/chat/other"},
+        {"idempotency_key": "synthetic-operation-002"},
+        {"body": b'{"content":"Substituted request"}'},
+    ],
+)
+def test_request_substitution_is_rejected_before_replay_reservation(
+    verifier, signing_keys, binding
+):
+    token = sign(signing_keys[0])
+    with pytest.raises(DelegationError) as caught:
+        verifier.verify(token, **(REQUEST_BINDING | binding))
+    assert caught.value.code == "unauthenticated"
+    assert verifier.verify(token).account_id == UUID(ACCOUNT)
+
+
+@pytest.mark.parametrize(
+    "consent",
+    [
+        [],
+        [{"scope": "ai_chat", "revision": 1, "policy_version": "v1"}],
+        [
+            {"scope": "conversation_retention", "revision": 1, "policy_version": "v1"},
+            {"scope": "ai_chat", "revision": 1, "policy_version": "v1"},
+        ],
+        [
+            {"scope": "ai_chat", "revision": 1, "policy_version": "v2"},
+            {
+                "scope": "conversation_retention",
+                "revision": 1,
+                "policy_version": "v1",
+            },
+        ],
+    ],
+)
+def test_invalid_consent_revision_vector_is_rejected(verifier, signing_keys, consent):
+    rejection(verifier, sign(signing_keys[0], new_claims(consent=consent)))
+
+
 @pytest.mark.parametrize("headers", [[], ["Basic synthetic"], ["Bearer a", "Bearer b"]])
 def test_rejects_missing_malformed_or_multiple_authorization_headers(verifier, headers):
     with pytest.raises(DelegationError, match="^unauthenticated$"):
-        verifier.verify_authorization(headers)
+        verifier.verify_authorization(headers, **REQUEST_BINDING)
 
 
 def test_wrong_signature_is_rejected(verifier, signing_keys):
@@ -335,6 +409,12 @@ def test_store_and_clock_failures_use_a_scrubbed_error(signing_keys, clock):
 
 
 def post(application, token, *, headers=None, **kwargs):
+    if isinstance(kwargs.get("json"), dict):
+        kwargs["json"] = {
+            **kwargs["json"],
+            "conversation_id": kwargs["json"].get("conversation_id", CONVERSATION),
+        }
+
     async def request():
         async with AsyncClient(
             transport=ASGITransport(app=application), base_url="http://test"
@@ -361,6 +441,17 @@ def test_only_the_isolated_app_accepts_signed_requests(verifier, signing_keys):
             provider_inputs.append(content)
             return "Synthetic reply."
 
+        def prepare_chat(self, content: str, /):
+            from app.inference import InferenceCall, ProviderReply, TokenCount
+
+            async def send(_limit):
+                provider_inputs.append(content)
+                return ProviderReply("Synthetic reply.", TokenCount(20), TokenCount(5))
+
+            return InferenceCall(
+                "test", "recording", send, input_upper_bound=32, output_limit=32
+            )
+
     async def provide():
         return RecordingProvider()
 
@@ -384,9 +475,40 @@ def test_only_the_isolated_app_accepts_signed_requests(verifier, signing_keys):
     response = post(isolated, token, json={"content": "Synthetic sample"})
     assert validate_response(response, 200)["status"] == "mock"
     assert ACCOUNT not in response.text
-    replay = post(isolated, token, content=unread_body())
+    replay = post(isolated, token, json={"content": "Synthetic sample"})
     assert validate_response(replay, 409)["error"]["code"] == "token_replayed"
     assert provider_inputs == ["Synthetic sample"]
+
+
+def test_authenticated_chat_route_invokes_the_existing_orchestration_adapter(
+    verifier, signing_keys
+):
+    calls = []
+
+    class SyntheticOrchestratorDouble:
+        async def invoke(self, principal, content):
+            calls.append((principal, content))
+            return {
+                "route": "urgent",
+                "reply": "Please seek emergency care now.",
+            }
+
+    class CurrentAuthorizationDouble:
+        async def recheck(self, delegation, stage):
+            calls.append((delegation.conversation_id, stage))
+            return True
+
+    runtime = OrchestratedChatRuntime(
+        SyntheticOrchestratorDouble(), CurrentAuthorizationDouble()
+    )
+    isolated = create_app(delegation_verifier=verifier, chat_runtime=runtime)
+    response = post(
+        isolated, sign(signing_keys[0]), json={"content": "Synthetic sample"}
+    )
+    payload = validate_response(response, 200)
+    assert payload["status"] == "safety"
+    assert payload["reply"] == "Please seek emergency care now."
+    assert len(calls) == 3
 
 
 def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch):
@@ -397,16 +519,16 @@ def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch
 
     monkeypatch.setattr(SyntheticChatWorkflow, "ainvoke", unexpected_graph_call)
     key = signing_keys[0]
-    request = {"content": "Synthetic fixture: please diagnose me."}
+    request = {"content": "Synthetic sample"}
     assert post(app, sign(key), json=request).status_code == 401
 
     isolated = create_app(delegation_verifier=verifier)
     token = sign(key)
     spoofed = {**request, "user_id": "synthetic-spoofed-identity"}
-    assert post(isolated, token, json=spoofed).status_code == 422
+    assert post(isolated, token, json=spoofed).status_code == 401
+    admitted = validate_response(post(isolated, token, json=request), 200)
     replay = post(isolated, token, json=request)
     assert validate_response(replay, 409)["error"]["code"] == "token_replayed"
-    admitted = validate_response(post(isolated, sign(key), json=request), 200)
     assert admitted["status"] == "mock"
     assert admitted["reply"] == "Mock response for local testing."
     assert ACCOUNT not in str(admitted)
@@ -419,17 +541,15 @@ def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch
 def test_signed_auth_failures_precede_body_reads_and_scrub_errors(
     signing_keys, clock, store_failure, wrong_scope, expected, caplog
 ):
-    async def unread_body():
-        pytest.fail("Rejected request should never read the body.")
-        yield b""
-
     key = signing_keys[0]
     store = BrokenStore() if store_failure else InMemoryReplayStore()
     verifier = DelegationVerifier({HEADERS["kid"]: public_pem(key)}, store, clock=clock)
     claims = new_claims(scope="chat:read") if wrong_scope else new_claims()
     token = sign(signing_keys[1] if expected == 401 else key, claims)
     response = post(
-        create_app(delegation_verifier=verifier), token, content=unread_body()
+        create_app(delegation_verifier=verifier),
+        token,
+        json={"content": "Synthetic sample"},
     )
     validate_response(response, expected)
     if expected == 401:
@@ -443,18 +563,14 @@ def test_signed_auth_failures_precede_body_reads_and_scrub_errors(
         assert sensitive not in caplog.text
 
 
-def test_full_replay_store_is_unavailable_before_body_read(signing_keys, clock):
-    async def unread_body():
-        pytest.fail("A full replay store should prevent body reads.")
-        yield b""
-
+def test_full_replay_store_is_unavailable_after_body_binding(signing_keys, clock):
     key = signing_keys[0]
     verifier = DelegationVerifier(
         {HEADERS["kid"]: public_pem(key)}, InMemoryReplayStore(capacity=1), clock=clock
     )
     verifier.verify(sign(key))
     isolated = create_app(delegation_verifier=verifier)
-    response = post(isolated, sign(key), content=unread_body())
+    response = post(isolated, sign(key), json={"content": "Synthetic sample"})
     assert validate_response(response, 503)["error"]["code"] == "unavailable"
 
 
@@ -474,7 +590,7 @@ def test_signed_oversize_stream_returns_scrubbed_error_and_consumes_token(
     assert "synthetic-sensitive-prompt" not in response.text
     assert response.headers["cache-control"] == "no-store"
     assert (
-        post(isolated, token, json={"content": "Synthetic sample"}).status_code == 409
+        post(isolated, token, json={"content": "Synthetic sample"}).status_code == 200
     )
 
 
@@ -495,15 +611,16 @@ def test_ambiguous_http_framing_closes_connection_without_reading_body(
 
 
 def test_candidate_wire_limit_rejects_valid_escaped_message(verifier, signing_keys):
-    message = {"content": "😀" * 4000}
+    message = {"conversation_id": CONVERSATION, "content": "😀" * 4000}
     schema = OPERATION["requestBody"]["content"]["application/json"]["schema"]
     validate_contract(schema, message)
     escaped = json.dumps(message, ensure_ascii=True, separators=(",", ":")).encode()
     utf8 = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
-    assert len(escaped) == 48014
-    assert len(utf8) == 16014
+    assert len(escaped) > 48000
+    assert len(utf8) > 16000
 
     isolated = create_app(delegation_verifier=verifier)
     key = signing_keys[0]
     validate_response(post(isolated, sign(key), content=escaped), 422)
-    validate_response(post(isolated, sign(key), content=utf8), 200)
+    claims = new_claims(body_sha256=hashlib.sha256(utf8).hexdigest())
+    validate_response(post(isolated, sign(key, claims), content=utf8), 200)

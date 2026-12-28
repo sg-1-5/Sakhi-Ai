@@ -44,7 +44,7 @@ class ChatReply(BaseModel):
     conversation_id: UUID
     message_id: UUID
     reply: ChatText
-    status: Literal["mock", "answered"]
+    status: Literal["mock", "answered", "needs_confirmation", "safety", "unavailable"]
     proposal: None
     citations: tuple[()]
 

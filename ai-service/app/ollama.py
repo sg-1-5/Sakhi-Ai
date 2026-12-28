@@ -74,6 +74,16 @@ class OllamaChatProvider:
             "ollama",
             self._settings.model,
             send,
+            input_upper_bound=(
+                len(system_prompt.encode("utf-8"))
+                + len(content.encode("utf-8"))
+                + (
+                    len(json.dumps(schema, separators=(",", ":")).encode("utf-8"))
+                    if schema is not None
+                    else 0
+                )
+                + 256
+            ),
             output_limit=self._settings.max_output_tokens,
             local=True,
         )
