@@ -89,7 +89,7 @@ def test_server_registry_policy_and_capability_profiles():
     assert registry.for_synthetic_evaluation(hosted.key) is hosted
     assert registry.prices == (PRICE,)
     assert local.structured_output and local.reports_usage and local.output_limit
-    assert not local.verified_preflight and not hosted.verified_preflight
+    assert local.verified_preflight and not hosted.verified_preflight
     assert hosted.timeout_seconds == SETTINGS.timeout_seconds
     for key in (hosted.key, disabled.key, ("groq", "unlisted-model")):
         with pytest.raises(ProviderSelectionError):
@@ -110,7 +110,7 @@ def test_server_registry_policy_and_capability_profiles():
         {"local": True},
         {"output_limit": None},
         {"output_limit": 33},
-        {"input_upper_bound": 10},
+        {"provider": "unexpected"},
     ],
 )
 def test_registry_blocks_mismatched_adapter_claims(override):

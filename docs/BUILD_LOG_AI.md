@@ -1799,3 +1799,132 @@ Addressed the two reproduced findings against the requested reviewed head `67f81
 | `git diff --check` | Passed. |
 
 Deadline behavior was not changed. This Linux run does not replace Person 2's native Windows verification of the six deadline cases. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, commit, push, merge or deployment were changed. The AI-owned changes are ready for PR #27 re-review.
+# Synthetic orchestration checkpoint · 2026-12-24
+
+Started from latest fetched `origin/develop` at `d7c48c5ef28d52c0d7ebe0cbd1280ec180798db5` in isolated worktree branch `feature/ai-final-integration`. Added an injectable, synthetic-only `SyntheticOrchestrator` without wiring it into authenticated HTTP chat. It composes existing current-message safety routing, the typed agent workflow, inference budget/deadline/cancellation, existing RAG and citation/tool governance, cycle/symptom/bleeding analytics, monitoring, reminder planning, and untrusted conversation-memory rendering. Consent revision leases are rechecked before and after provider/tool work; owner and conversation scope are validated. Current-message safety executes before any adapter, so historical urgent text or retrieved evidence cannot change the current route. Reminder planning has no delivery dependency; memory has no write dependency. No canonical observations or real users are processed.
+
+No shared DTOs or contracts, backend/frontend files, signer/delegation claims, or production endpoints were added. Exact remaining integration dependencies are joint approval and ratification of PR #23 observation/consent semantics; backend verified-auth identity and signed, body-bound, replay-protected delegation interface; backend consent revision and withdrawal interface; backend-authorized history/context retrieval; approved persistent conversation-memory scope, retention, deletion and withdrawal behavior; governed source approvals and citation policy; then joint integration/safety review before any route enablement. These independent synthetic orchestration changes do not resolve or preempt those shared decisions.
+
+#### Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`
+
+| Command/check | Actual result |
+|---|---|
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **657 passed** in 5.94 s. |
+| `python -m unittest discover -s contracts -v` from repository root | **4 passed**. Shared contract files were not changed. |
+| Offline demonstrations: `demonstrate_agent.py`, `demonstrate_analytics.py`, `demonstrate_history_adapter.py`, `demonstrate_conversational_memory.py`, `demonstrate_sprint5c.py`, `demonstrate_rag.py`, `demonstrate_symptom_analytics.py` | All **7** exited successfully with synthetic data. |
+| `python -m ruff check .` from `ai-service/` | Passed. |
+| `python -m ruff format --check app/agent_experiment.py app/agent_tools.py app/orchestration.py tests/test_orchestration.py` from `ai-service/` | All **4 changed Python files** already formatted. |
+| `python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed after this checkpoint documentation was added. |
+
+The synthetic facade is not production authorization. Durable delegation/replay, backend-owned canonical history, persisted memory, contract ratification, clinical review and any real-user processing remain out of scope. No model or dependency was downloaded.
+
+### PR #23/#31 develop integration review · 2026-12-24
+
+Verified cached `origin/develop` at `fb07079` contains merge commits for PR #23
+(`c8a9d90`) and PR #31 (`fb07079`). Preserved orchestration implementation
+`3ee7fdb`. In accordance with the no-merge instruction, develop was not merged
+into the feature branch; its relevant approval records were read from the
+verified cached develop tree.
+
+Approval review confirms ADR-010 ratifies observation semantics and receipt
+behavior only. ADR-011 remains pending separate joint approval. The proposed
+purpose registry, purpose-bound/body-bound delegation claims, shared replay
+store, new platform context/conversation/memory interfaces, purge semantics and
+reminder scheduling therefore remain inactive. The active chat DTO and
+runtime-compatible route are preserved. No Person 2 files or contract files
+were independently edited. Synthetic orchestration remains off the normal HTTP
+path and uses no canonical database.
+
+Added `ai-service/AI_RUNTIME_INTEGRATION.md` with feature coverage, test
+evidence, and explicit combined-service blockers. The existing suite covers
+invalid/expired/replayed tokens and configured key overlap in the existing local
+profile, cross-scope memory access, consent withdrawal races, bounded history,
+ADR-010 observation validation, citation/source withdrawal, provider timeout,
+memory expiry/deletion, planning-only reminder cancellation, and mock-only
+external-call behavior. Exact request-body substitution is not tested because
+the only such binding is in pending ADR-011; legacy request-size/body validation
+does not provide token-to-body binding. No cross-service security claim is
+made.
+
+#### Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`
+
+| Command/check | Actual result |
+|---|---|
+| `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` from `ai-service/` | **657 passed** in 6.02 s. |
+| `python -m unittest discover -s contracts -v` from repository root | **5 passed**, including ADR-010 and pending-proposal fixture validation. |
+| Offline demonstrations: agent, analytics, history adapter, conversational memory, Sprint 5C, RAG, symptom analytics | All **7** completed successfully with synthetic inputs. |
+| `python evaluate_rag.py` | Passed using the keyword-only multilingual baseline; no embedding model loaded or downloaded. |
+| `python -m app.final_acceptance_eval` | Passed; 270 synthetic query executions across keyword, deterministic vector and hybrid retrieval, with citation validation. |
+| `python -m ruff check --no-cache .` from `ai-service/` | Passed. |
+| Formatting: `python -m ruff format --no-cache LANGCHAIN_SPRINT_3B.md app/history_adapter.py`, followed by `python -m ruff format --check --no-cache .` | Formatted the two pre-existing AI-owned files; final check passed with **89 files already formatted**. |
+| `python -m pip check` | No broken requirements found. |
+| `git diff --check` | Passed after documentation updates. |
+
+The cached develop tree was reviewed locally; no network fetch or merge was
+performed. After formatting the two AI-owned files, the complete AI suite was
+rerun and still passed (**657 passed** in 6.16 s). Ruff lint, formatting, and
+dependency checks all pass.
+The new docs state the latest merge base and update the older checkpoint's
+pending-ADR-010 wording. No clinical predictions, real-user processing, live
+delivery, push, merge or deployment occurred. Combined PR readiness remains
+blocked on joint ADR-011 approval and actual Person 2 interface implementation
+and integration testing.
+
+### AI runtime implementation on `feature/ai-runtime-integration` · 2026-12-28
+
+Implemented exact request-bound delegation validation for the ratified ADR-011
+claims: RS256 protected header, exact claim set, consent revision vector, method,
+path, body digest, idempotency key, conversation binding and expiry/skew. Added
+an injectable shared PostgreSQL replay reservation adapter. Wired the verified
+HTTP route to an injectable orchestration adapter with pre-context and
+pre-response authorization checks. Added 3,072/1,024/4,096 default model token
+ceilings and conservative prompt accounting for the existing local Ollama
+provider. No backend, frontend, contract or database migration files changed.
+
+The backend-owned lease/context/conversation/memory/purge/citation interfaces
+and shared replay table are not implemented in this branch. The normal app
+continues to fail closed because it has no trusted delegation configuration;
+the injected orchestration path is for synthetic integration doubles. Runtime
+structured citations remain disabled at the HTTP boundary until backend source
+approval/recheck data is supplied. These are explicit cross-service blockers.
+
+Verification: `python -m pytest -q -p no:cacheprovider` from `ai-service/`
+passed (**671 passed**); `python -m unittest discover -s contracts -v` passed
+(**5 passed**); all seven offline demonstrations, `python evaluate_rag.py`, and
+`python -m app.final_acceptance_eval` passed using synthetic fixtures. Ruff
+check and format check passed; `python -m pip check` reported no broken
+requirements. The local review environment was populated from the already
+declared `ai-service/requirements-dev.txt`; no models were downloaded.
+
+### Final AI runtime review · 2026-12-28
+
+Hardened the signed HTTP request boundary against ambiguous inputs: reject
+duplicate `Idempotency-Key` and `Content-Type` fields, duplicate JSON object
+members, and query parameters that the delegation does not bind. Validation
+remains fail-closed and scrubbed. Added three route regressions for those cases.
+No shared contracts or platform-owned source files changed.
+
+Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`:
+
+| Command/check | Actual result |
+|---|---|
+| Full suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=30` from `ai-service/` | **674 passed** in 7.63 s. |
+| Shared contracts: `python -m unittest discover -s contracts -v` from repository root | **5 passed**. |
+| Seven offline synthetic demonstrations | All **7** exited successfully using the review interpreter. |
+| `python evaluate_rag.py` | Passed with the keyword-only multilingual synthetic baseline; no model loaded. |
+| `python -m app.final_acceptance_eval` | Passed, **270** synthetic retrieval executions. |
+| `python -m ruff check --no-cache .` | Passed. |
+| `python -m ruff format --check --no-cache .` | Passed; **92 files** already formatted. |
+| `python -m pip check` | No broken requirements. |
+| `git diff --check` | Passed. |
+
+Actual PostgreSQL cross-worker replay, Compose-backed service startup, and
+backend-to-AI end-to-end communication were not verified. Replay tests use a
+DB-API test double; the shared replay table and service credentials are not
+provided here. ADR-011 platform interfaces remain marked runtime-inactive in
+the shared contract. The normal AI app therefore continues to reject chat when
+trusted delegation configuration is absent. Backend lease/context dependency
+checks, atomic conversation turn persistence, backend-owned memory and purge,
+and citation approval/recheck remain required before coordinated activation.
+The synthetic orchestration verification is component-level only.

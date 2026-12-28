@@ -10,10 +10,12 @@ from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
 text_prompt = PromptTemplate.from_template("Name the color of a {object}.")
 print(text_prompt.invoke({"object": "lime"}).to_string())
 
-chat_prompt = ChatPromptTemplate([
-    ("system", "Answer with one color."),
-    ("human", "Which color is a {object}?"),
-])
+chat_prompt = ChatPromptTemplate(
+    [
+        ("system", "Answer with one color."),
+        ("human", "Which color is a {object}?"),
+    ]
+)
 for message in chat_prompt.invoke({"object": "lime"}).to_messages():
     print(message.type, message.text)
 ```
@@ -26,7 +28,10 @@ for message in chat_prompt.invoke({"object": "lime"}).to_messages():
 
 ```python
 from langchain_core.runnables import (
-    RunnableLambda, RunnableParallel, RunnablePassthrough, RunnableSequence,
+    RunnableLambda,
+    RunnableParallel,
+    RunnablePassthrough,
+    RunnableSequence,
 )
 
 clean = RunnableLambda(str.strip)
@@ -96,7 +101,9 @@ class Sample(BaseModel):
 
 parser = PydanticOutputParser(pydantic_object=Sample)
 assert parser.invoke('{"color": "green", "visible": true}').visible
-assert Sample.model_validate_json('{"color": "green", "visible": true}').color == "green"
+assert (
+    Sample.model_validate_json('{"color": "green", "visible": true}').color == "green"
+)
 assert "visible" in Sample.model_json_schema()["required"]
 ```
 

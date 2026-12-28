@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
-from app.inference import InferenceCall, legacy_call
+from app.inference import InferenceCall
 
 PrepareJSON = Callable[[str, str, dict[str, object]], InferenceCall]
 
@@ -20,4 +20,20 @@ class MockChatProvider:
         return "Mock response for local testing."
 
     def prepare_chat(self, content: str, /) -> InferenceCall:
-        return legacy_call(lambda: self.generate(content), provider="mock", local=True)
+        async def send(output_limit: int | None):
+            from app.inference import ProviderReply, TokenCount
+
+            if output_limit is None:
+                raise RuntimeError("Output token budget is required.")
+            return ProviderReply(
+                await self.generate(content), TokenCount(1), TokenCount(1)
+            )
+
+        return InferenceCall(
+            "mock",
+            "deterministic",
+            send,
+            input_upper_bound=1,
+            output_limit=1,
+            local=True,
+        )

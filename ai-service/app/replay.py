@@ -1,3 +1,4 @@
+import re
 from enum import Enum, auto
 from threading import Lock
 from typing import Protocol
@@ -50,3 +51,47 @@ class InMemoryReplayStore:
                     raise RuntimeError("Replay store is at capacity.")
             self._entries[key] = expires_at
             return Reservation.RESERVED
+
+
+class PostgresReplayStore:
+    """Atomic shared replay reservations through a least-privilege DB-API connection.
+
+    The table is supplied by deployment integration because ADR-011 intentionally
+    leaves its migration/backend ownership to the coordinated platform change.
+    Rows contain only issuer, jti and expiration.
+    """
+
+    def __init__(self, connection_factory, *, table: str) -> None:
+        if (
+            not isinstance(table, str)
+            or re.fullmatch(r"[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?", table) is None
+        ):
+            raise ValueError("Invalid replay table identifier.")
+        self._connection_factory = connection_factory
+        self._table = table
+
+    def reserve(
+        self, issuer: str, token_id: UUID, *, expires_at: int, now: float
+    ) -> Reservation:
+        connection = self._connection_factory()
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                f"DELETE FROM {self._table} WHERE issuer = %s AND jti = %s "
+                "AND expires_at <= to_timestamp(%s)",
+                (issuer, str(token_id), now),
+            )
+            cursor.execute(
+                f"INSERT INTO {self._table} (issuer, jti, expires_at) "
+                "VALUES (%s, %s, to_timestamp(%s)) "
+                "ON CONFLICT (issuer, jti) DO NOTHING RETURNING jti",
+                (issuer, str(token_id), expires_at),
+            )
+            inserted = cursor.fetchone() is not None
+            connection.commit()
+            return Reservation.RESERVED if inserted else Reservation.REPLAYED
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()

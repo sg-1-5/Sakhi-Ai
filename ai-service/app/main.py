@@ -14,6 +14,7 @@ from app.ollama import open_ollama_provider
 from app.provider_config import ProviderSettings
 from app.provider_registry import HTTP_MOCK_PROFILE, ProviderRegistry, ollama_profile
 from app.providers import MockChatProvider
+from app.runtime_adapter import OrchestratedChatRuntime
 
 
 class HealthResponse(BaseModel):
@@ -40,6 +41,7 @@ def create_app(
     settings: ProviderSettings | None = None,
     inference_budget: InferenceBudget | None = None,
     inference_prices: tuple[PricingProfile, ...] = (),
+    chat_runtime: OrchestratedChatRuntime | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else ProviderSettings()
     ollama = settings.ollama
@@ -53,7 +55,20 @@ def create_app(
         if ollama is None
         else registry.for_chat(("ollama", ollama.model))
     )
-    budget = inference_budget if inference_budget is not None else InferenceBudget()
+    if inference_budget is not None:
+        budget = inference_budget
+    else:
+        model_window = 4096 if ollama is None else min(4096, ollama.context_limit)
+        output_ceiling = (
+            1024
+            if ollama is None
+            else min(1024, ollama.max_output_tokens, model_window)
+        )
+        budget = InferenceBudget(
+            max_input_tokens=min(3072, model_window - output_ceiling),
+            max_output_tokens=output_ceiling,
+            max_total_tokens=model_window,
+        )
     if budget.max_duration_seconds > 2:
         raise ValueError("The HTTP inference deadline is at most two seconds.")
 
@@ -74,6 +89,7 @@ def create_app(
     app.state.chat_provider = (
         MockChatProvider() if selected.provider == "mock" else None
     )
+    app.state.chat_runtime = chat_runtime
     app.state.inference_budget = budget
     app.state.inference_prices = inference_prices
     app.state.inference_metrics = InferenceMetrics(currency=budget.currency)

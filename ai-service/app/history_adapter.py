@@ -88,7 +88,9 @@ def adapt_synthetic_pages(
     # Validate the backend's raw traversal before removing repeats. Otherwise a
     # repeat can hide a page-boundary regression (for example Mar, Feb / Mar, Jan).
     traversed = [item for page in checked_pages for item in page.items]
-    if any(_period_key(left) < _period_key(right) for left, right in pairwise(traversed)):
+    if any(
+        _period_key(left) < _period_key(right) for left, right in pairwise(traversed)
+    ):
         return HistoryAdapterResult(
             status="rejected",
             selected_count=0,

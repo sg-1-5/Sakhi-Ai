@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from contextvars import Context
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, NotRequired, TypedDict
@@ -59,6 +60,13 @@ class AgentLimits(ToolModel):
     max_duration_seconds: Annotated[float, Field(gt=0, le=2, allow_inf_nan=False)] = 2.0
 
 
+class InitialObservation(ToolModel):
+    """Bounded, untrusted context assembled by a trusted synthetic adapter."""
+
+    source: Literal["authorized_context", "conversation_memory"]
+    content: Annotated[str, Field(min_length=1, max_length=4000)]
+
+
 class AgentResult(TypedDict):
     route: Route
     reply: str
@@ -100,6 +108,7 @@ class SyntheticToolWorkflow:
         budget: InferenceBudget | None = None,
         prices: tuple[PricingProfile, ...] = (),
         metrics: InferenceMetrics | None = None,
+        authorization_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._prepare = prepare_json
         self._registry = registry if registry is not None else ToolRegistry()
@@ -109,6 +118,7 @@ class SyntheticToolWorkflow:
         self._limits = limits if limits is not None else AgentLimits()
         self._budget = budget if budget is not None else InferenceBudget(max_calls=5)
         self._prices = prices
+        self._authorization_check = authorization_check
         self.metrics = (
             metrics
             if metrics is not None
@@ -129,6 +139,8 @@ class SyntheticToolWorkflow:
         )
 
     async def _select(self, state: AgentState, execution: _Execution) -> dict:
+        if self._authorization_check and not await self._authorization_check():
+            return {"failure": "authorization_denied"}
         if execution.model_calls >= self._limits.max_model_calls:
             return {"failure": "model_limit"}
         if execution.expired:
@@ -144,6 +156,8 @@ class SyntheticToolWorkflow:
             result = await execution.session.dispatch(
                 self._prepare(self._system, content, _DECISION.json_schema())
             )
+            if self._authorization_check and not await self._authorization_check():
+                return {"failure": "authorization_denied"}
             if execution.expired:
                 return {"failure": "execution_timeout"}
             if len(result.text.encode("utf-8")) > 16384:
@@ -190,6 +204,8 @@ class SyntheticToolWorkflow:
             return {"failure": "provider_error"}
 
     async def _execute(self, state: AgentState, execution: _Execution) -> dict:
+        if self._authorization_check and not await self._authorization_check():
+            return {"failure": "authorization_denied"}
         if execution.expired:
             return {"failure": "execution_timeout"}
         selection = state["decision"]
@@ -284,7 +300,9 @@ class SyntheticToolWorkflow:
             recursion_limit=2 * self._limits.max_model_calls + 4
         )
 
-    async def _run(self, content: str) -> AgentResult:
+    async def _run(
+        self, content: str, initial_observations: tuple[InitialObservation, ...] = ()
+    ) -> AgentResult:
         duration = min(
             self._limits.max_duration_seconds, self._budget.max_duration_seconds
         )
@@ -314,7 +332,15 @@ class SyntheticToolWorkflow:
                 }
             try:
                 async with asyncio.timeout_at(deadline) as timer:
-                    result = await self._graph(execution).ainvoke({"content": content})
+                    result = await self._graph(execution).ainvoke(
+                        {
+                            "content": content,
+                            "observations": [
+                                item.model_dump(mode="json")
+                                for item in initial_observations
+                            ],
+                        }
+                    )
                 if task and task.cancelling() > cancelling:
                     raise asyncio.CancelledError
                 if not timer.expired() and loop.time() < deadline:
@@ -331,7 +357,12 @@ class SyntheticToolWorkflow:
                 }
         return {"route": route, "reply": FALLBACK_REPLY, "failure": "execution_timeout"}
 
-    async def ainvoke(self, content: str) -> AgentResult:
+    async def ainvoke(
+        self,
+        content: str,
+        *,
+        initial_observations: tuple[InitialObservation, ...] = (),
+    ) -> AgentResult:
         if get_debug():
             raise RuntimeError(
                 "LangChain debug logging must be disabled for this experiment."
@@ -347,7 +378,7 @@ class SyntheticToolWorkflow:
             avoided = False
             try:
                 result = await asyncio.create_task(
-                    self._run(message.content), context=Context()
+                    self._run(message.content, initial_observations), context=Context()
                 )
                 outcome = "fallback" if "failure" in result else "success"
                 avoided = result["route"] != "general"

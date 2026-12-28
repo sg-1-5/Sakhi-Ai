@@ -1,5 +1,15 @@
 # AI completion progress
 
+## Final integration checkpoint · 2026-12-24
+
+Branch `feature/ai-final-integration` preserves orchestration commit `3ee7fdb`. Cached `origin/develop` at `fb07079` was verified to contain PR #23 and PR #31; no develop merge was made. ADR-010 observation semantics are ratified. ADR-011 is still pending joint approval; its body-bound delegation profile, new purposes, backend context/memory interfaces, retention/purge, and reminder scheduler are not activated. The independent AI-owned composition in `ai-service/app/orchestration.py` reuses the existing safety router, structured agent, inference deadlines/budget, RAG registry, cycle and symptom analytics, monitoring, reminder planner, and conversation memory renderer. It is synthetic-only and remains unreachable from the authenticated HTTP route. Injectable process-local interfaces cover consent, authorized context, memory, provider inference, and governed retrieval. Current-message safety runs before every adapter; historical content is framed as untrusted, exact owner/conversation scope is checked, and consent is rechecked around inference/tool execution. There are no memory-write or notification-delivery adapters.
+
+Focused orchestration tests cover urgent-first/current-vs-historical routing, conversation isolation, consent withdrawal, forged/withdrawn evidence, missing history, abstention, provider errors/timeouts, disabled tools, and absence of writes or delivery. Full results and commands are recorded in `docs/BUILD_LOG_AI.md`.
+
+Still blocked from combined integration: joint approval of ADR-011; backend-owned signed/body-bound delegation, shared replay and key lifecycle; backend consent revision/withdrawal and bounded context interfaces; approved account/conversation memory persistence, retention and purge semantics; source governance approvals; and jointly reviewed enablement/clinical safety. PR #23 ratified observation semantics only, not AI processing. No shared contract was independently changed, and no backend, frontend, canonical observation, normal HTTP route or real-user processing was changed. See [AI runtime integration](ai-service/AI_RUNTIME_INTEGRATION.md) for verification coverage and specific gaps.
+
+## Earlier AI MVP progress
+
 Scope: continue the AI master implementation through Sprint 7C. All data and inference in this worktree remain synthetic/mock-only unless the project owners ratify contracts, policy and approvals. Clinical behavior and real-user data processing remain disabled.
 
 | Sprint | Status in this worktree | Implementation or blocker |

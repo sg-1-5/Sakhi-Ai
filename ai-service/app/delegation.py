@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import re
@@ -29,8 +30,35 @@ CLOCK_SKEW_SECONDS = 5
 _KID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _COMPACT_TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}")
 _SCOPE = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+(?: [\x21\x23-\x5b\x5d-\x7e]+)*")
-_REQUIRED_CLAIMS = {"iss", "aud", "sub", "act", "scope", "iat", "exp", "jti"}
-_ALLOWED_CLAIMS = _REQUIRED_CLAIMS | {"nbf"}
+_REQUIRED_CLAIMS = {
+    "iss",
+    "aud",
+    "sub",
+    "act",
+    "scope",
+    "iat",
+    "nbf",
+    "exp",
+    "jti",
+    "purpose",
+    "consent",
+    "request_id",
+    "method",
+    "path",
+    "body_sha256",
+    "idempotency_key",
+    "conversation_id",
+}
+_ALLOWED_CLAIMS = _REQUIRED_CLAIMS
+_CONSENT_SCOPES = (
+    "ai_chat",
+    "conversation_retention",
+    "cycle_history_ai",
+    "history_retention",
+    "observation_ai",
+    "reminders",
+    "semantic_memory",
+)
 
 DelegationErrorCode = Literal[
     "unauthenticated", "forbidden", "token_replayed", "unavailable"
@@ -48,6 +76,12 @@ class TrustedChatContext:
     account_id: UUID
     actor: str
     scope: str
+    token_id: UUID
+    request_id: UUID
+    conversation_id: UUID
+    purpose: str
+    consent: tuple[tuple[str, int, str], ...]
+    idempotency_key: str
 
 
 def _unique_json_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -103,16 +137,41 @@ class DelegationVerifier:
         self._replay_store = replay_store
         self._clock = clock
 
-    def verify_authorization(self, values: Sequence[str]) -> TrustedChatContext:
+    def verify_authorization(
+        self,
+        values: Sequence[str],
+        *,
+        method: str,
+        path: str,
+        body: bytes,
+        idempotency_key: str,
+    ) -> TrustedChatContext:
         """Verify a request's complete list of Authorization header values."""
         if len(values) != 1:
             raise DelegationError("unauthenticated")
         scheme, _, token = values[0].partition(" ")
         if scheme.lower() != "bearer":
             raise DelegationError("unauthenticated")
-        return self.verify(token.lstrip(" "))
+        return self.verify(
+            token.lstrip(" "),
+            method=method,
+            path=path,
+            body=body,
+            idempotency_key=idempotency_key,
+        )
 
-    def verify(self, token: str) -> TrustedChatContext:
+    def verify(
+        self,
+        token: str,
+        *,
+        method: str = "POST",
+        path: str = "/internal/v1/chat/messages",
+        body: bytes = (
+            b'{"content":"Synthetic sample",'
+            b'"conversation_id":"ab000000-0000-4000-8000-000000000002"}'
+        ),
+        idempotency_key: str = "synthetic-operation-001",
+    ) -> TrustedChatContext:
         try:
             claims = self._verified_claims(token)
             if not _REQUIRED_CLAIMS <= claims.keys() <= _ALLOWED_CLAIMS:
@@ -125,6 +184,8 @@ class DelegationVerifier:
             token_id = _uuid_claim(claims["jti"])
             if token_id.version != 4:
                 raise ValueError("Expected a UUIDv4 token identifier.")
+            request_id = _uuid_claim(claims["request_id"])
+            conversation_id = _uuid_claim(claims["conversation_id"])
             scope = claims["scope"]
             if not isinstance(scope, str) or _SCOPE.fullmatch(scope) is None:
                 raise ValueError("Malformed delegation scope.")
@@ -134,12 +195,34 @@ class DelegationVerifier:
                 type(issued_at) is not int
                 or type(expires_at) is not int
                 or type(not_before) is not int
+                or issued_at < 0
+                or not_before < 0
+                or expires_at < 1
             ):
                 raise ValueError("Expected integer delegation timestamps.")
             if not 0 < expires_at - issued_at <= MAX_LIFETIME_SECONDS:
                 raise ValueError("Invalid delegation lifetime.")
             if not issued_at <= not_before < expires_at:
                 raise ValueError("Invalid delegation activation time.")
+            if claims["purpose"] != "ai_chat":
+                raise ValueError("Incorrect delegation purpose.")
+            consent = self._validate_consent(claims["consent"])
+            if (
+                claims["method"] != method
+                or claims["path"] != path
+                or claims["body_sha256"] != hashlib.sha256(body).hexdigest()
+                or claims["idempotency_key"] != idempotency_key
+            ):
+                raise ValueError("Request does not match delegation.")
+            if (
+                not isinstance(idempotency_key, str)
+                or not 16 <= len(idempotency_key) <= 128
+                or claims["idempotency_key"] != idempotency_key
+            ):
+                raise ValueError("Invalid idempotency key.")
+            body_object = _json_object(body)
+            if body_object.get("conversation_id") != str(conversation_id):
+                raise ValueError("Conversation does not match delegation.")
         except (InvalidTokenError, TypeError, ValueError, RecursionError):
             raise DelegationError("unauthenticated") from None
 
@@ -168,7 +251,51 @@ class DelegationVerifier:
             raise DelegationError("unauthenticated")
         if result is not Reservation.RESERVED:
             raise DelegationError("unavailable")
-        return TrustedChatContext(account_id=account_id, actor=ACTOR, scope=scope)
+        return TrustedChatContext(
+            account_id=account_id,
+            actor=ACTOR,
+            scope=scope,
+            token_id=token_id,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            purpose="ai_chat",
+            consent=consent,
+            idempotency_key=idempotency_key,
+        )
+
+    @staticmethod
+    def _validate_consent(value: object) -> tuple[tuple[str, int, str], ...]:
+        if not isinstance(value, list) or not 1 <= len(value) <= 7:
+            raise ValueError("Invalid consent revision vector.")
+        result: list[tuple[str, int, str]] = []
+        for binding in value:
+            if not isinstance(binding, dict) or binding.keys() != {
+                "scope",
+                "revision",
+                "policy_version",
+            }:
+                raise ValueError("Invalid consent binding.")
+            scope, revision, policy = (
+                binding["scope"],
+                binding["revision"],
+                binding["policy_version"],
+            )
+            if (
+                not isinstance(scope, str)
+                or scope not in _CONSENT_SCOPES
+                or type(revision) is not int
+                or revision < 1
+                or not isinstance(policy, str)
+                or policy != "v1"
+            ):
+                raise ValueError("Invalid consent binding.")
+            result.append((scope, revision, policy))
+        scopes = [item[0] for item in result]
+        if scopes != sorted(scopes) or len(set(scopes)) != len(scopes):
+            raise ValueError("Consent vector must be sorted and unique.")
+        if set(scopes) != {"ai_chat", "conversation_retention"}:
+            raise ValueError("Persistent chat consent is required.")
+        return tuple(result)
 
     def _verified_claims(self, token: str) -> dict[str, object]:
         if len(token) > MAX_TOKEN_LENGTH or _COMPACT_TOKEN.fullmatch(token) is None:
