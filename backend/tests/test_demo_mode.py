@@ -18,6 +18,7 @@ from app.main import app
     ],
 )
 def test_demo_rejects_mutations_before_parsing(monkeypatch, method, path):
+    monkeypatch.setenv("SAKHI_DEMO_MODE", "true")
     monkeypatch.setattr(
         "app.main.get_settings", lambda: SimpleNamespace(sakhi_demo_mode=True)
     )
@@ -41,10 +42,46 @@ def test_demo_does_not_block_health(monkeypatch):
         ) as client:
             return await client.get("/health")
 
+    monkeypatch.setenv("SAKHI_DEMO_MODE", "true")
     monkeypatch.setattr(
         "app.main.get_settings", lambda: SimpleNamespace(sakhi_demo_mode=True)
     )
     assert asyncio.run(health()).status_code == 200
+
+
+def test_invalid_demo_mode_fails_closed(monkeypatch):
+    monkeypatch.setenv("SAKHI_DEMO_MODE", "invalid")
+
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.post("/api/v1/periods", json={})
+
+    response = asyncio.run(exercise())
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_enabled_demo_with_invalid_server_configuration_fails_closed(monkeypatch):
+    from app.config import SettingsConfigurationError
+
+    monkeypatch.setenv("SAKHI_DEMO_MODE", "true")
+
+    def invalid_settings():
+        raise SettingsConfigurationError("invalid server configuration")
+
+    monkeypatch.setattr("app.main.get_settings", invalid_settings)
+
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.post("/api/v1/periods", json={})
+
+    response = asyncio.run(exercise())
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_demo_requires_dedicated_database():

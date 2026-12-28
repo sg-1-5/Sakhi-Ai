@@ -887,3 +887,10 @@ In disposable Compose project `sakhi_restore_review`, the script restored a synt
 ## Deployment branch develop integration - 2026-12-28
 
 Integrated `origin/develop` `2b94155` locally, retaining the PR #33 ADR-011 and PR #34 observation history together with all deployment, restricted-demo and restore entries. Updated the deployment runbook to reflect that the observation hotfix is now merged. Shared contract tests passed **5/5**, demo-mode backend tests **7/7**, backend and contract Ruff passed, and Git whitespace checks passed. PostgreSQL integration and full-stack deployment rehearsal were not repeated for this documentation conflict resolution.
+
+
+## PR #35 backend CI reproduction - 2026-12-28
+
+After merging develop, the GitHub summary reported failing backend and backend-database jobs; individual hosted logs were not available in this environment. Reproduced a likely common cause locally: with `DATABASE_URL` absent, demo middleware loaded full settings on every request and the health and validation tests returned 503 (2 failed, 7 passed in the focused reproduction). The middleware now parses the demo switch independently, validates full settings when demo mode is enabled, and returns sanitized 503 on an invalid switch or invalid enabled-demo configuration.
+
+With the CI-style environment and no global DATABASE_URL, `python -m pytest -q -p no:cacheprovider --tb=short` passed **43 tests, 0 failed, 50 skipped** (PostgreSQL tests intentionally not configured). A disposable restricted-role PostgreSQL run of `tests/test_database.py` with no global DATABASE_URL passed **50 tests, 0 failed, 0 skipped**. Shared contracts passed **5/5**; backend and contract Ruff and Git whitespace passed. No hosted CI result has been verified for these uncommitted changes.

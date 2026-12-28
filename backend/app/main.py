@@ -1,10 +1,11 @@
+import os
 import uuid
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
@@ -28,8 +29,10 @@ app.include_router(observations_router)
 @app.middleware("http")
 async def restrict_demo_writes(request: Request, call_next):
     try:
-        demo = get_settings().sakhi_demo_mode
-    except SettingsConfigurationError:
+        demo = TypeAdapter(bool).validate_python(os.getenv("SAKHI_DEMO_MODE", "false"))
+        if demo:
+            demo = get_settings().sakhi_demo_mode
+    except (SettingsConfigurationError, ValidationError):
         return JSONResponse(
             status_code=503,
             headers={"Cache-Control": "no-store"},
