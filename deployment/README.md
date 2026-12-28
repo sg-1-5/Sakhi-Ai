@@ -22,4 +22,19 @@ Validate without publishing secrets: `docker compose --env-file "$SAKHI_ENV_FILE
 
 For an encrypted, access-controlled backup, set `SAKHI_BACKUP_FILE` to a new absolute location and run `sh deployment/backup.sh`; encrypt the resulting dump immediately and test restore into a disposable database. Protect and separately retain backup encryption keys. `sh deployment/rollback.sh` explains the manual rollback gate; it does not overwrite data or downgrade schemas. Stop with `docker compose --env-file "$SAKHI_ENV_FILE" -p sakhi-deployment -f docker-compose.deploy.yml down` (no `-v`).
 
+### Restore verification
+
+Stop and investigate an incident before considering a cutover. Provision a **separate Compose project and PostgreSQL volume** with the same required roles and extensions; never point the restore project at the running deployment's volume. Decrypt the custom-format dump into a protected temporary file and restrict its permissions. From the repository root on Linux, after starting only the isolated project's PostgreSQL service:
+
+```sh
+export SAKHI_ENV_FILE=/secure/path/isolated-restore.env
+export SAKHI_BACKUP_FILE=/secure/path/decrypted-backup.dump
+export SAKHI_RESTORE_PROJECT=sakhi-restore-check
+export SAKHI_RESTORE_DB=sakhi_check_restore
+docker compose --env-file "$SAKHI_ENV_FILE" -p "$SAKHI_RESTORE_PROJECT" -f docker-compose.deploy.yml up -d --wait postgres
+sh deployment/restore.sh
+```
+
+The script validates the archive, creates a **new** database ending in `_restore`, and runs `pg_restore --exit-on-error --no-owner`. Restore only trusted archives: a PostgreSQL dump can contain executable SQL. It refuses an existing target and never drops a database. A failed restore can leave a partial new database for authorized inspection. Because `--no-owner` restores objects under the restore administrator, verify and explicitly repair schema/object ownership, grants and migration-role access before any future cutover; verify Alembic revision, role restrictions and application behavior separately. Restoring into a new database is a rehearsal, not a live cutover or an automatic replacement of the development database. Protect the decrypted dump and remove it using the approved retention process after verification.
+
 Before deployment, independently review TLS, host firewall, tester authorization, distributed rate limits, Argon2 memory limits, log redaction, secret rotation, backup encryption/restoration, retention, restricted-mode configuration and administrator access. Existing observation receipt and product-constraint review fixes are not in this develop base and must be integrated and reviewed separately. No real-user processing or production readiness is established by this rehearsal.
