@@ -338,7 +338,13 @@ def test_signed_runtime_flow_uses_backend_context_and_atomic_turn_adapter():
 
 @pytest.mark.parametrize(
     "lease_failure",
-    ("missing", "expired", "request_mismatch", "conversation_mismatch", "cross_account"),
+    (
+        "missing",
+        "expired",
+        "request_mismatch",
+        "conversation_mismatch",
+        "cross_account",
+    ),
 )
 def test_conversation_read_fails_closed_when_backend_rejects_lease(lease_failure):
     request_id, lease_id, conversation_id = uuid4(), uuid4(), uuid4()
@@ -364,7 +370,9 @@ def test_conversation_read_fails_closed_when_backend_rejects_lease(lease_failure
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         assert request.method == "GET"
-        assert request.url.path == f"/internal/v1/platform/conversations/{conversation_id}"
+        assert (
+            request.url.path == f"/internal/v1/platform/conversations/{conversation_id}"
+        )
         assert request.headers["X-Request-ID"] == str(request_id)
         assert request.headers["X-Authorization-Lease-ID"] == str(lease_id)
         assert request.headers["Authorization"] == (
