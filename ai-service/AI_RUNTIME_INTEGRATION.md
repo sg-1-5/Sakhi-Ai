@@ -68,6 +68,7 @@ tree:
 
 | Method and path | Scope | Required contract |
 |---|---|---|
+| `POST /internal/v1/platform/conversations` | Verified user session at the backend boundary | `ConversationCreateRequest` → `ConversationRecord`; backend derives subject from session and requires current `ai_chat` plus `conversation_retention` consent. |
 | `POST /internal/v1/platform/authorization/recheck` | `authorization:recheck` | `AuthorizationRecheckRequest` → `AuthorizationRecheckReply` from `contracts/v1/openapi.json`; must return the complete exact lease binding on allow and deny/cancel otherwise. |
 | `POST /internal/v1/platform/conversations/{conversation_id}/turns` | `chat:write` | `ConversationTurnCommit` → `ConversationTurnReceipt`; atomic revision, authorization, dependency, transcript, and receipt transaction. |
 | `GET /internal/v1/platform/memories?conversation_id=<uuid>&limit=12` | `memory:read` | `MemoryInterfacePage`, with every item scoped to the requested conversation. |
