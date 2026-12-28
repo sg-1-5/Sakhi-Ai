@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Annotated
 from uuid import uuid4
 
@@ -16,6 +17,20 @@ from app.request_body import InvalidChatBody, read_bounded_body
 from app.runtime_adapter import ChatRuntimeUnavailable
 
 router = APIRouter()
+
+
+def _unique_json_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON member.")
+        result[key] = value
+    return result
+
+
+def _one_header(request: Request, name: str) -> str | None:
+    values = request.headers.getlist(name)
+    return values[0] if len(values) == 1 else None
 
 
 class ChatHTTPError(Exception):
@@ -50,19 +65,22 @@ async def chat_error_response(request: Request, exc: ChatHTTPError) -> JSONRespo
 
 
 async def require_chat_delegation(request: Request) -> TrustedChatContext:
+    if request.url.query:
+        raise ChatHTTPError(422, "invalid_input", "Query parameters are not accepted.")
     verifier = getattr(request.app.state, "delegation_verifier", None)
     if verifier is None:
         raise ChatHTTPError(
             401, "unauthenticated", "A verified service delegation is required."
         )
 
-    idempotency_key = request.headers.get("Idempotency-Key", "")
-    if not 16 <= len(idempotency_key) <= 128:
+    idempotency_key = _one_header(request, "Idempotency-Key")
+    if idempotency_key is None or not 16 <= len(idempotency_key) <= 128:
         raise ChatHTTPError(
             422, "invalid_input", "A valid Idempotency-Key is required."
         )
+    content_type = _one_header(request, "Content-Type")
     media_type = (
-        request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        "" if content_type is None else content_type.partition(";")[0].strip().lower()
     )
     if media_type != "application/json":
         raise ChatHTTPError(
@@ -99,19 +117,20 @@ async def parse_chat_input(
     request: Request,
     delegation: Annotated[TrustedChatContext, Depends(require_chat_delegation)],
 ) -> ChatInput:
-    key = request.headers.get("Idempotency-Key", "")
-    if not 16 <= len(key) <= 128:
+    key = _one_header(request, "Idempotency-Key")
+    if key is None or not 16 <= len(key) <= 128:
         raise ChatHTTPError(
             422, "invalid_input", "A valid Idempotency-Key is required."
         )
+    content_type = _one_header(request, "Content-Type")
     media_type = (
-        request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        "" if content_type is None else content_type.partition(";")[0].strip().lower()
     )
     if media_type != "application/json":
         raise ChatHTTPError(
             422, "invalid_input", "Expected an application/json request."
         )
-    if "X-Action-Grant" in request.headers:
+    if request.headers.getlist("X-Action-Grant"):
         raise ChatHTTPError(
             422, "invalid_input", "Action grants are unsupported in this chat mode."
         )
@@ -119,7 +138,9 @@ async def parse_chat_input(
         body = getattr(request.state, "chat_body", None)
         if body is None:
             body = await read_bounded_body(request)
-        message = ChatInput.model_validate_json(body)
+        message = ChatInput.model_validate(
+            json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_members)
+        )
         if delegation is None:
             return message
         if (
@@ -130,7 +151,13 @@ async def parse_chat_input(
         return message.model_copy(
             update={"conversation_id": delegation.conversation_id}
         )
-    except (AttributeError, ValidationError, ValueError):
+    except (
+        AttributeError,
+        UnicodeError,
+        ValidationError,
+        ValueError,
+        json.JSONDecodeError,
+    ):
         raise ChatHTTPError(
             422, "invalid_input", "The chat request is invalid."
         ) from None

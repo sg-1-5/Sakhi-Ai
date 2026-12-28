@@ -131,6 +131,28 @@ def test_invalid_json_is_scrubbed(isolated_app, body) -> None:
     assert "synthetic-hidden-value" not in response.text
 
 
+def test_duplicate_json_members_are_rejected(isolated_app) -> None:
+    response = post_chat(
+        isolated_app,
+        headers={**FIXTURE["header"], "Content-Type": "application/json"},
+        content=b'{"content":"first synthetic message",'
+        b'"content":"second synthetic message"}',
+    )
+    assert validate_response(response, 422)["error"]["code"] == "invalid_input"
+    assert "first synthetic message" not in response.text
+    assert "second synthetic message" not in response.text
+
+
+def test_duplicate_idempotency_headers_are_rejected(isolated_app) -> None:
+    headers = [
+        ("Idempotency-Key", "synthetic-operation-001"),
+        ("Idempotency-Key", "synthetic-operation-002"),
+        ("Content-Type", "application/json"),
+    ]
+    response = post_chat(isolated_app, headers=headers, json=FIXTURE["request"])
+    assert validate_response(response, 422)["error"]["code"] == "invalid_input"
+
+
 @pytest.mark.parametrize(
     "headers",
     [
@@ -255,6 +277,16 @@ def test_shipped_app_rejects_requests_before_reading_the_body(authorization) -> 
     assert validate_response(response, 401)["error"]["code"] == "unauthenticated"
     assert response.headers["www-authenticate"] == "Bearer"
     assert not app.dependency_overrides
+
+
+def test_chat_endpoint_rejects_unbound_query_parameters() -> None:
+    response = post_chat(
+        app,
+        headers={**FIXTURE["header"], "Content-Type": "application/json"},
+        params={"ignored": "synthetic"},
+        json=FIXTURE["request"],
+    )
+    assert validate_response(response, 422)["error"]["code"] == "invalid_input"
 
 
 def test_mock_reply_cannot_carry_citations() -> None:

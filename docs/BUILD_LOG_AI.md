@@ -1896,3 +1896,35 @@ passed (**671 passed**); `python -m unittest discover -s contracts -v` passed
 check and format check passed; `python -m pip check` reported no broken
 requirements. The local review environment was populated from the already
 declared `ai-service/requirements-dev.txt`; no models were downloaded.
+
+### Final AI runtime review · 2026-12-28
+
+Hardened the signed HTTP request boundary against ambiguous inputs: reject
+duplicate `Idempotency-Key` and `Content-Type` fields, duplicate JSON object
+members, and query parameters that the delegation does not bind. Validation
+remains fail-closed and scrubbed. Added three route regressions for those cases.
+No shared contracts or platform-owned source files changed.
+
+Verification in `/home/devkhunger/.venvs/sakhi-ai-completion`:
+
+| Command/check | Actual result |
+|---|---|
+| Full suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=30` from `ai-service/` | **674 passed** in 7.63 s. |
+| Shared contracts: `python -m unittest discover -s contracts -v` from repository root | **5 passed**. |
+| Seven offline synthetic demonstrations | All **7** exited successfully using the review interpreter. |
+| `python evaluate_rag.py` | Passed with the keyword-only multilingual synthetic baseline; no model loaded. |
+| `python -m app.final_acceptance_eval` | Passed, **270** synthetic retrieval executions. |
+| `python -m ruff check --no-cache .` | Passed. |
+| `python -m ruff format --check --no-cache .` | Passed; **92 files** already formatted. |
+| `python -m pip check` | No broken requirements. |
+| `git diff --check` | Passed. |
+
+Actual PostgreSQL cross-worker replay, Compose-backed service startup, and
+backend-to-AI end-to-end communication were not verified. Replay tests use a
+DB-API test double; the shared replay table and service credentials are not
+provided here. ADR-011 platform interfaces remain marked runtime-inactive in
+the shared contract. The normal AI app therefore continues to reject chat when
+trusted delegation configuration is absent. Backend lease/context dependency
+checks, atomic conversation turn persistence, backend-owned memory and purge,
+and citation approval/recheck remain required before coordinated activation.
+The synthetic orchestration verification is component-level only.
