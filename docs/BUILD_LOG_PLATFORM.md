@@ -834,3 +834,26 @@ At the start of this verification, `feature/platform-final-integration` was alre
 | `npm run test:observations-e2e` with Chrome and synthetic accounts | **8 passed, 0 failed**: registration/login, explicit zero/false, correction, complete-window validation, deletion, mobile accessibility and cross-account 404. |
 
 Only the new `sakhi_obs_pr31_check` Compose containers, network, synthetic volume, ignored `.env` and untracked override were removed. Existing development databases, containers and other worktrees were untouched. No confirmed integration regression was found. The build-log update remains uncommitted by request; hosted PR CI and production telemetry were not verified in this local check.
+
+
+## PR #32 review findings - 2026-12-24
+
+Added revision `20261224_06` and aligned the ORM check so a non-null replacement count requires a non-null named product. Restricted-runtime PostgreSQL regressions cover null, other, mixed, zero, positive and missing counts. The complete backend suite passed **80 tests, 0 failed, 0 skipped**; shared contracts passed **5 tests**. Fresh migration upgrade, downgrade to `20261224_05`, and reapplication passed on disposable `sakhi_review32` PostgreSQL. Backend Ruff, changed-file formatting, pip check and whitespace checks passed. The disposable container, volume and synthetic configuration were removed.
+
+A deterministic one-second transaction delay confirms the receipt timestamp is sampled before commit; expiry may occur early. ADR-010 requires exactly 604800 seconds after commit. No non-atomic post-commit write or contract change was introduced. Exact anchoring remains unresolved: jointly decide whether to retain the existing atomic transaction with a precisely defined pre-commit server timestamp, or approve and verify a database commit-timestamp mechanism and its operational guarantees. Until then this finding blocks acceptance.
+
+
+## Observation persistence hotfix verification - 2026-12-28
+
+Both developers explicitly approved amending ADR-010: observation receipt expiry is exactly 604800 seconds after a trusted server UTC timestamp sampled at the end of mutation processing immediately before the atomic commit; commit latency can shorten the post-commit replay window. Renamed the receipt timestamp to `recorded_at` through reversible migration `20261224_06`, retained atomic receipt and mutation persistence and fixed the nullable product-type CHECK in both migration and ORM. The earlier unresolved timestamp note above describes the state before this joint amendment.
+
+The complete restricted-runtime PostgreSQL suite passed **82 tests, 0 failed, 0 skipped**, including null/mixed/named product count checks, delayed commit, exact expiry boundary, rollback and concurrent duplicate requests. The first run reported **81 passed, 1 failed** from a test-only Python clock scoping error; after correction the full suite passed. Fresh upgrade, downgrade to `20261224_05` and reapplication succeeded. Shared contract tests passed **5/5**, JSON validation passed, backend and contract Ruff and changed-file formatting passed, pip check and Git whitespace passed. The isolated `sakhi_hotfix_test` database was used; the existing synthetic demo was preserved.
+
+
+## PR #34 review corrections - 2026-12-28
+
+Migration `20261224_06` now creates its replacement-product check `NOT VALID`: legacy observations with a count and missing product remain unchanged, while inserts and updates are constrained. An isolated migration regression inserted a legacy incompatible row at revision 05, upgraded to 06, confirmed the row and count were preserved and verified a restricted runtime update is rejected. Remediation requires a separate joint decision; the database design documents private inventory and later explicit constraint validation.
+
+Receipt creation now computes the keyed state fingerprint first, flushes the mutation, and executes a single PostgreSQL insert using `clock_timestamp()` materialized once for both the recorded timestamp and 604800-second expiry. Commit follows immediately, with the mutation and receipt in the same transaction. A delayed-flush regression verifies the recorded timestamp follows the delayed mutation flush; existing delayed-commit, exact expiry, rollback and concurrency regressions remain.
+
+Disposable restricted-role backend suite: **84 passed, 0 failed, 0 skipped**. The first run had **83 passed, 1 failed** due to recursion in the new test's flush hook; fixed the test and reran the full suite. Fresh upgrade, downgrade to revision 05 and reapplication passed.

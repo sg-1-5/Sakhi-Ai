@@ -23,8 +23,7 @@ purpose, real-record AI retrieval or notification delivery.
 
 ## Receipt lifetime and replay
 
-A receipt expires exactly **604800 seconds after its transaction commits**, measured by the
-server's UTC clock. During that interval, the key is scoped to the authenticated account
+Both developers approved this amendment: a receipt expires exactly **604800 seconds after a trusted server UTC timestamp sampled at the end of mutation processing, immediately before the atomic transaction commits**. Commit latency can shorten the effective post-commit replay window. During that interval, the key is scoped to the authenticated account
 and exact operation/resource. Reusing it for an incompatible request returns a sanitized
 `409`. An unchanged, still-owned resource may be reconstructed and returned with the
 original create or correction success status. If its revision or current content has

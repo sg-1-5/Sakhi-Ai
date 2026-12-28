@@ -461,6 +461,13 @@ class ContractFixturesTest(unittest.TestCase):
                         operation["description"],
                     )
                     self.assertIn("After receipt expiry", operation["description"])
+                    self.assertIn(
+                        "immediately before the atomic transaction commits",
+                        operation["description"],
+                    )
+                    self.assertIn(
+                        "commit latency can shorten", operation["description"]
+                    )
                 self.assertIn(
                     "If-Match", {p["name"] for p in detail["delete"]["parameters"]}
                 )
