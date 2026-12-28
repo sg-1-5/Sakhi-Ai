@@ -130,6 +130,24 @@ def test_valid_signed_token(verifier, signing_keys):
     assert ACCOUNT not in repr(context)
 
 
+def test_signed_delegation_accepts_only_sorted_additional_context_consent(
+    verifier, signing_keys
+):
+    claims = new_claims()
+    claims["consent"] = [
+        *claims["consent"],
+        {"scope": "cycle_history_ai", "revision": 4, "policy_version": "v1"},
+        {"scope": "observation_ai", "revision": 5, "policy_version": "v1"},
+    ]
+    context = verifier.verify(sign(signing_keys[0], claims))
+    assert tuple(scope for scope, _, _ in context.consent) == (
+        "ai_chat",
+        "conversation_retention",
+        "cycle_history_ai",
+        "observation_ai",
+    )
+
+
 @pytest.mark.parametrize(
     "binding",
     [
@@ -463,7 +481,9 @@ def test_only_the_isolated_app_accepts_signed_requests(verifier, signing_keys):
 
     token = sign(signing_keys[0])
     assert post(app, token, content=unread_body()).status_code == 401
-    isolated = create_app(delegation_verifier=verifier)
+    isolated = create_app(
+        delegation_verifier=verifier, allow_stateless_signed_chat_for_tests=True
+    )
     response = post(isolated, token, json={"content": "Synthetic sample"})
     assert (
         validate_response(response, 200)["reply"] == "Mock response for local testing."
@@ -511,6 +531,17 @@ def test_authenticated_chat_route_invokes_the_existing_orchestration_adapter(
     assert len(calls) == 3
 
 
+def test_signed_chat_without_authorized_runtime_fails_closed(verifier, signing_keys):
+    isolated = create_app(delegation_verifier=verifier)
+    response = post(
+        isolated,
+        sign(signing_keys[0]),
+        json={"content": "Synthetic sample"},
+    )
+    payload = validate_response(response, 503)
+    assert payload["error"]["code"] == "unavailable"
+
+
 def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch):
     from app.graph_experiment import SyntheticChatWorkflow
 
@@ -522,7 +553,9 @@ def test_sprint_3c_remains_off_the_http_path(verifier, signing_keys, monkeypatch
     request = {"content": "Synthetic sample"}
     assert post(app, sign(key), json=request).status_code == 401
 
-    isolated = create_app(delegation_verifier=verifier)
+    isolated = create_app(
+        delegation_verifier=verifier, allow_stateless_signed_chat_for_tests=True
+    )
     token = sign(key)
     spoofed = {**request, "user_id": "synthetic-spoofed-identity"}
     assert post(isolated, token, json=spoofed).status_code == 401
@@ -583,7 +616,9 @@ def test_signed_oversize_stream_returns_scrubbed_error_and_consumes_token(
         pytest.fail("Reader consumed another chunk after exceeding the limit.")
 
     token = sign(signing_keys[0])
-    isolated = create_app(delegation_verifier=verifier)
+    isolated = create_app(
+        delegation_verifier=verifier, allow_stateless_signed_chat_for_tests=True
+    )
     response = post(isolated, token, content=oversized_body())
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_input"
@@ -619,7 +654,9 @@ def test_candidate_wire_limit_rejects_valid_escaped_message(verifier, signing_ke
     assert len(escaped) > 48000
     assert len(utf8) > 16000
 
-    isolated = create_app(delegation_verifier=verifier)
+    isolated = create_app(
+        delegation_verifier=verifier, allow_stateless_signed_chat_for_tests=True
+    )
     key = signing_keys[0]
     validate_response(post(isolated, sign(key), content=escaped), 422)
     claims = new_claims(body_sha256=hashlib.sha256(utf8).hexdigest())

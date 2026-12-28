@@ -36,6 +36,15 @@ class ChatInput(BaseModel):
         return value
 
 
+class ChatCitation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    source_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    source_version: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    locator: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    content_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
 class ChatReply(BaseModel):
     """Stateless success subset of the shared InternalChatReply schema."""
 
@@ -46,7 +55,16 @@ class ChatReply(BaseModel):
     reply: ChatText
     status: Literal["mock", "answered", "needs_confirmation", "safety", "unavailable"]
     proposal: None
-    citations: tuple[()]
+    citations: tuple[ChatCitation, ...] = ()
+
+    @field_validator("citations")
+    @classmethod
+    def citation_count(
+        cls, value: tuple[ChatCitation, ...]
+    ) -> tuple[ChatCitation, ...]:
+        if len(value) > 5:
+            raise ValueError("At most five citations are supported.")
+        return value
 
 
 class MockChatReply(ChatReply):

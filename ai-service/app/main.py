@@ -5,11 +5,13 @@ from typing import Literal
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from app.backend_integration import BackendServiceClient
 from app.chat_api import ChatHTTPError, chat_error_response
 from app.chat_api import router as chat_router
 from app.delegation import DelegationVerifier
 from app.inference import InferenceBudget, PricingProfile
 from app.inference_metrics import InferenceMetrics
+from app.integration_config import RuntimeIntegrationSettings
 from app.ollama import open_ollama_provider
 from app.provider_config import ProviderSettings
 from app.provider_registry import HTTP_MOCK_PROFILE, ProviderRegistry, ollama_profile
@@ -42,6 +44,8 @@ def create_app(
     inference_budget: InferenceBudget | None = None,
     inference_prices: tuple[PricingProfile, ...] = (),
     chat_runtime: OrchestratedChatRuntime | None = None,
+    backend_service_client: BackendServiceClient | None = None,
+    allow_stateless_signed_chat_for_tests: bool = False,
 ) -> FastAPI:
     settings = settings if settings is not None else ProviderSettings()
     ollama = settings.ollama
@@ -75,7 +79,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if selected.provider == "mock":
-            yield
+            try:
+                yield
+            finally:
+                if backend_service_client is not None:
+                    await backend_service_client.aclose()
             return
         assert ollama is not None
         async with open_ollama_provider(ollama) as provider:
@@ -84,12 +92,18 @@ def create_app(
                 yield
             finally:
                 app.state.chat_provider = None
+                if backend_service_client is not None:
+                    await backend_service_client.aclose()
 
     app = FastAPI(title="Sakhi AI Service", version="0.1.0", lifespan=lifespan)
     app.state.chat_provider = (
         MockChatProvider() if selected.provider == "mock" else None
     )
     app.state.chat_runtime = chat_runtime
+    app.state.backend_service_client = backend_service_client
+    app.state.allow_stateless_signed_chat_for_tests = (
+        allow_stateless_signed_chat_for_tests
+    )
     app.state.inference_budget = budget
     app.state.inference_prices = inference_prices
     app.state.inference_metrics = InferenceMetrics(currency=budget.currency)
@@ -107,4 +121,22 @@ def create_app(
     return app
 
 
-app = create_app(settings=ProviderSettings.from_env())
+def _configured_app() -> FastAPI:
+    settings = ProviderSettings.from_env()
+    integration = RuntimeIntegrationSettings.from_env()
+    if integration is None:
+        return create_app(settings=settings)
+    if settings.provider != "mock":
+        raise ValueError(
+            "ADR-011 local runtime integration requires the mock provider."
+        )
+    runtime, backend_client = integration.build_chat_runtime(MockChatProvider())
+    return create_app(
+        settings=settings,
+        delegation_verifier=integration.build_delegation_verifier(),
+        chat_runtime=runtime,
+        backend_service_client=backend_client,
+    )
+
+
+app = _configured_app()

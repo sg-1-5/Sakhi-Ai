@@ -1,5 +1,26 @@
 # AI build log
 
+### Conversation-read request binding · 2026-12-29
+
+Implemented the jointly approved synthetic conversation-read request binding in
+`ai-service/app/backend_integration.py`. The backend orchestrator now supplies
+the verified delegation's `request_id` and resolved backend `lease_id` to the
+existing conversation GET adapter, which sends them as required
+`X-Request-ID` and `X-Authorization-Lease-ID` headers with the existing
+authenticated `chat:read` credential. No account identifier or request body is
+sent. Updated the integration contract note and added regressions asserting
+the successful request shape and fail-closed behavior when the backend rejects
+missing, expired, request/conversation-mismatched, and cross-account leases.
+The rejection cases use a mocked backend lease-row check; they do not validate
+the absent backend handler.
+
+Verification was blocked by the environment: the focused pytest and Ruff
+commands could not run because neither tool is installed in the available
+Python environments, and installing `requirements-dev.txt` failed because the
+package index could not be resolved. `git diff --check` passed. No backend
+endpoint is implemented in this change, so lease-state rejection itself still
+requires backend integration tests.
+
 ### Sprint 5B · Multilingual semantic retrieval experiment · 2026-12-23
 
 Implemented on `feature/ai-semantic-retrieval`, fast-forwarded to `origin/develop` at `0f8b38b` (`Merge pull request #19`). Confirmed that Sprint 5A is present, but its later PR #19 fixes from `39f8f31` were absent from the merge tree. Carried those fixes into this worktree: rejected review statuses cannot pass `allow_unreviewed`; publisher/version metadata is base64 encoded; abstention answers are application-owned with no citations; and grounded-answer validation uses only context passages that fit the bounded prompt. Context framing reduces delimiter ambiguity but cannot eliminate every prompt injection.
@@ -1928,3 +1949,41 @@ trusted delegation configuration is absent. Backend lease/context dependency
 checks, atomic conversation turn persistence, backend-owned memory and purge,
 and citation approval/recheck remain required before coordinated activation.
 The synthetic orchestration verification is component-level only.
+# ADR-011 AI runtime adapter milestone — 2026-12-28
+
+Implemented AI-owned cross-service adapters on `feature/ai-runtime-integration`.
+The runtime now has a restricted psycopg replay-store factory, scoped
+authenticated HTTPX client, delegation-bound backend lease/recheck adapters,
+bounded backend context and memory adapters, backend turn persistence,
+memory CRUD and purge interfaces, citation eligibility validation, and
+environment-based wiring into the signed chat route. The production route
+fails closed without this runtime. Integration activation requires the mock
+inference provider and explicit configuration.
+
+Added adapter and replay-store regression coverage while retaining the existing
+AI test suite. Exact backend endpoint gaps and wire/config requirements are in
+[`ai-service/AI_RUNTIME_INTEGRATION.md`](../ai-service/AI_RUNTIME_INTEGRATION.md).
+The current backend tree contains no handlers for the internal ADR-011 routes.
+Additionally, the ratified contract requires a lease ID in the first recheck
+but has no lease issuance operation; that bootstrap contract needs joint
+resolution. Proposed context and citation routes are not currently in the
+ratified OpenAPI and need joint approval. No Person 2-owned files were changed.
+
+Verification commands and actual results:
+
+- `docker build -t sakhi-ai-runtime-integration:local .` from `ai-service/` —
+  passed.
+- `ruff check --no-cache app tests` from `ai-service/` — passed.
+- `python -m pytest -q -p no:cacheprovider` in the AI image — 683 passed,
+  1 PostgreSQL test skipped without a DSN.
+- `python -m pytest -q -p no:cacheprovider tests/test_postgres_replay.py` in an
+  isolated Docker network against PostgreSQL 16 with role `sakhi_ai_runtime` —
+  3 passed; confirmed only `SELECT`, `INSERT`, and `DELETE` table grants and
+  one accepted reservation across 16 concurrent attempts on 8 workers.
+
+The full Compose stack and browser-to-AI flow were not accepted or claimed:
+backend handlers are absent. Consent withdrawal, real backend account/context
+isolation, turn idempotency, source eligibility, Compose health, deployment
+compatibility, and migrations remain unverified across services. Only synthetic
+fixtures were used. No push, merge, deployment, clinical behavior, notification
+delivery, or real health-data processing was enabled.
