@@ -16,6 +16,7 @@ from app.auth import (
 from app.config import Settings, get_settings
 from app.consents import (
     APPROVED_CONSENT_SCOPES,
+    SYNTHETIC_AI_CONSENT_SCOPES,
     ConsentLockUnavailable,
     append_consent_event,
     consent_fingerprint,
@@ -28,7 +29,15 @@ from app.consents import (
 from app.database import get_db
 
 router = APIRouter(prefix="/api/v1/consents", tags=["consents"])
-ConsentScope = Literal["semantic_memory", "reminders", "history_retention"]
+ConsentScope = Literal[
+    "semantic_memory",
+    "reminders",
+    "history_retention",
+    "ai_chat",
+    "conversation_retention",
+    "cycle_history_ai",
+    "observation_ai",
+]
 
 
 class ConsentChange(BaseModel):
@@ -59,7 +68,11 @@ def list_consents(
 ) -> list[ConsentResponse]:
     no_store(response)
     events = latest_consent_events(db, context.account.id)
-    return [ConsentResponse.model_validate(consent_response_body(events[scope])) for scope in APPROVED_CONSENT_SCOPES if scope in events]
+    return [
+        ConsentResponse.model_validate(consent_response_body(events[scope]))
+        for scope in APPROVED_CONSENT_SCOPES
+        if scope in events
+    ]
 
 
 @router.put("", response_model=ConsentResponse)
@@ -70,14 +83,29 @@ def set_consent(
     context: AuthenticatedAccount = Depends(get_authenticated_account),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
-    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=128),
+    idempotency_key: str = Header(
+        ..., alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ) -> ConsentResponse:
     require_csrf_and_origin(request, context, settings)
+    if (
+        change.scope in SYNTHETIC_AI_CONSENT_SCOPES
+        and change.granted
+        and (
+            not settings.synthetic_ai_enabled
+            or not context.account.email.endswith("@example.test")
+        )
+    ):
+        raise HTTPException(status_code=403, detail="synthetic_ai_unavailable")
     if not is_current_consent_policy(change.scope, change.policy_version):
         raise HTTPException(status_code=422, detail="unsupported_policy_version")
-    fingerprint = consent_fingerprint(change.scope, change.granted, change.policy_version, settings)
+    fingerprint = consent_fingerprint(
+        change.scope, change.granted, change.policy_version, settings
+    )
     try:
-        replay = replay_consent_change(db, context.account.id, idempotency_key, fingerprint)
+        replay = replay_consent_change(
+            db, context.account.id, idempotency_key, fingerprint
+        )
         if replay is not None:
             no_store(response)
             return ConsentResponse.model_validate(replay)
@@ -95,7 +123,9 @@ def set_consent(
     except ValueError as error:
         db.rollback()
         if str(error) == "idempotency_conflict":
-            raise HTTPException(status_code=409, detail="idempotency_conflict") from None
+            raise HTTPException(
+                status_code=409, detail="idempotency_conflict"
+            ) from None
         raise
     except IntegrityError:
         db.rollback()

@@ -99,7 +99,10 @@ class Session(Timestamped, Base):
 
     account: Mapped[Account] = relationship(back_populates="sessions")
 
-    __table_args__ = (Index("ix_sessions_account_active", "account_id", "expires_at"),)
+    __table_args__ = (
+        UniqueConstraint("account_id", "id", name="uq_sessions_account_id"),
+        Index("ix_sessions_account_active", "account_id", "expires_at"),
+    )
 
 
 class ConsentEvent(Base):
@@ -123,7 +126,7 @@ class ConsentEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "scope IN ('semantic_memory', 'reminders', 'history_retention')",
+            "scope IN ('semantic_memory', 'reminders', 'history_retention', 'ai_chat', 'conversation_retention', 'cycle_history_ai', 'observation_ai')",
             name="ck_consent_events_scope",
         ),
         CheckConstraint(

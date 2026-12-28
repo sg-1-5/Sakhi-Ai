@@ -12,11 +12,26 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models import ConsentEvent, IdempotencyRecord
 
-APPROVED_CONSENT_SCOPES = ("semantic_memory", "reminders", "history_retention")
+SYNTHETIC_AI_CONSENT_SCOPES = (
+    "ai_chat",
+    "conversation_retention",
+    "cycle_history_ai",
+    "observation_ai",
+)
+APPROVED_CONSENT_SCOPES = (
+    "semantic_memory",
+    "reminders",
+    "history_retention",
+    *SYNTHETIC_AI_CONSENT_SCOPES,
+)
 CURRENT_CONSENT_POLICY_VERSIONS = {
     "semantic_memory": "v1",
     "reminders": "v1",
     "history_retention": "v1",
+    "ai_chat": "v1",
+    "conversation_retention": "v1",
+    "cycle_history_ai": "v1",
+    "observation_ai": "v1",
 }
 CONSENT_SET_OPERATION = "consents.set"
 
@@ -29,7 +44,9 @@ def is_current_consent_policy(scope: str, policy_version: str) -> bool:
     return CURRENT_CONSENT_POLICY_VERSIONS.get(scope) == policy_version
 
 
-def consent_fingerprint(scope: str, granted: bool, policy_version: str, settings: Settings) -> str:
+def consent_fingerprint(
+    scope: str, granted: bool, policy_version: str, settings: Settings
+) -> str:
     """Keyed, canonical replay fingerprint for non-sensitive consent changes."""
     payload = json.dumps(
         {"granted": granted, "policy_version": policy_version, "scope": scope},
@@ -43,12 +60,16 @@ def consent_fingerprint(scope: str, granted: bool, policy_version: str, settings
     ).hexdigest()
 
 
-def latest_consent_events(session: Session, account_id: UUID) -> dict[str, ConsentEvent]:
+def latest_consent_events(
+    session: Session, account_id: UUID
+) -> dict[str, ConsentEvent]:
     """Return each scope's effective event using revision then UUID as a deterministic tie-breaker."""
     events = session.scalars(
         select(ConsentEvent)
         .where(ConsentEvent.account_id == account_id)
-        .order_by(ConsentEvent.scope, ConsentEvent.revision.desc(), ConsentEvent.id.desc())
+        .order_by(
+            ConsentEvent.scope, ConsentEvent.revision.desc(), ConsentEvent.id.desc()
+        )
     )
     effective: dict[str, ConsentEvent] = {}
     for event in events:
@@ -56,21 +77,55 @@ def latest_consent_events(session: Session, account_id: UUID) -> dict[str, Conse
     return effective
 
 
-def has_affirmative_consent(session: Session, account_id: UUID, scope: str) -> bool:
+def has_affirmative_consent(
+    session: Session,
+    account_id: UUID,
+    scope: str,
+    *,
+    synthetic_ai_enabled: bool = False,
+) -> bool:
     """Fail closed: an absent scope or latest withdrawal is not affirmative consent."""
-    if scope not in APPROVED_CONSENT_SCOPES:
+    if scope not in APPROVED_CONSENT_SCOPES or (
+        scope in SYNTHETIC_AI_CONSENT_SCOPES and not synthetic_ai_enabled
+    ):
         return False
     event = latest_consent_events(session, account_id).get(scope)
-    return bool(event and event.granted and is_current_consent_policy(scope, event.policy_version))
+    return bool(
+        event
+        and event.granted
+        and is_current_consent_policy(scope, event.policy_version)
+    )
 
 
-def _lock_scope(session: Session, account_id: UUID, scope: str, timeout_seconds: int) -> None:
+def _lock_scope(
+    session: Session, account_id: UUID, scope: str, timeout_seconds: int
+) -> None:
     # PostgreSQL transaction advisory lock serializes concurrent appends for one account/scope.
-    session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": f"{timeout_seconds * 1000}ms"})
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": f"{timeout_seconds * 1000}ms"},
+    )
     try:
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
             {"key": f"sakhi-consent-v1:{account_id}:{scope}"},
+        )
+    except Exception as error:
+        raise ConsentLockUnavailable from error
+
+
+def lock_subject_authorization(
+    session: Session, account_id: UUID, timeout_seconds: int
+) -> None:
+    """Serialize consent changes with future protected synthetic turn commits."""
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": f"{timeout_seconds * 1000}ms"},
+    )
+    try:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"sakhi-ai-authorization-v1:{account_id}"},
         )
     except Exception as error:
         raise ConsentLockUnavailable from error
@@ -84,6 +139,7 @@ def append_consent_event(
     policy_version: str,
     lock_timeout_seconds: int,
 ) -> ConsentEvent:
+    lock_subject_authorization(session, account_id, lock_timeout_seconds)
     _lock_scope(session, account_id, scope, lock_timeout_seconds)
     current_revision = session.scalar(
         select(ConsentEvent.revision)
