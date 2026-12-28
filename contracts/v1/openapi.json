@@ -2202,35 +2202,51 @@
           }
         ],
         "x-proposed-integration": {
-          "status": "proposal-pending-joint-approval",
+          "status": "ratified-contract-only-runtime-inactive",
           "request_schema": "DraftInternalChatRequest",
           "reply_schema": "DraftInternalChatReply",
           "delegation-profile": {
             "protected_header": "DelegationProtectedHeader",
             "claims": "DelegationClaims",
             "request_body_binding": "SHA-256 of exact transmitted bytes",
-            "replay": "atomic cross-worker unique reservation through exp plus clock skew",
+            "replay": "shared PostgreSQL unique jti reservation through exp plus five-second skew using restricted credentials; unavailable storage fails closed",
             "key_rotation": "kid with bounded active/previous overlap"
           },
           "idempotency-profile": {
-            "key_scope": "authenticated account + conversation_id + operation",
-            "fingerprint": "exact validated request including conversation_id and context",
-            "replay_order": "recheck session, conversation ownership, current consent vector, and receipt before returning any result",
-            "same_request_unchanged": "return original success result without rerunning side effects",
-            "changed_fingerprint_or_conversation_revision": "409 idempotency_conflict",
-            "deleted_or_expired_conversation_data": "410 result_unavailable",
-            "receipt_expiry": "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
-            "after_expiry": "new attempt; clients must use a fresh key"
+            "key_scope": "subject + conversation_id + operation",
+            "fingerprint": "keyed non-reversible digest of exact validated request including context",
+            "replay_order": "recheck session, owner, applicable consent, conversation state, context dependencies and current data before any replay",
+            "same_request_unchanged": "reconstruct original success only from current unchanged backend-owned conversation state; never store response snapshots",
+            "changed_fingerprint_or_conversation_revision": "sanitized 409 idempotency_conflict",
+            "deleted_or_expired_conversation_data": "sanitized 410 result_unavailable without old content",
+            "authorized_original_deletion_replay": "bodyless 204",
+            "receipt_expiry": "at atomic commit, no later than conversation absolute expiry and at most 30 days after creation",
+            "after_expiry": "receipt removed; key is a new attempt, never a replay; client must use a fresh key",
+            "tombstone": "content-free and retained until original absolute conversation expiry; UUID never reused"
           },
           "backend-owned-interfaces": {
             "authorize_and_recheck": "AuthorizationRecheckRequest -> AuthorizationRecheckReply; recheck before reads, writes, response release and replay; cancel work on false/unavailable.",
-            "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; atomic expected-revision transaction after authorization recheck.",
+            "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; in one PostgreSQL transaction lock/check conversation revision, consent and backend context dependencies, then atomically append user and assistant messages plus minimal receipt.",
             "memory_read": "(subject, conversation_id, current consent revision, bounded limit/cursor) -> MemoryInterfacePage.",
-            "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord; default 30 days after user confirmation, extended only after separate confirmation and never beyond 90 days.",
             "memory_correct": "memory_id + expected_revision + Idempotency-Key -> MemoryInterfaceRecord.",
-            "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal."
+            "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal.",
+            "create_conversation": "ConversationCreateRequest -> ConversationRecord; requires current ai_chat and conversation_retention, backend derives subject and sets absolute expires_at=created_at+30 days."
           },
-          "body-limit-bytes": 32768
+          "body-limit-bytes": 32768,
+          "token-budget": {
+            "maximum_input_tokens": 3072,
+            "maximum_output_tokens": 1024,
+            "maximum_combined_tokens": 4096,
+            "accounting": "Count rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead. Use a reliable model-and-revision-specific tokenizer or a documented conservative upper bound that includes provider overhead. If neither reliable accounting nor a documented conservative bound is available, fail closed with sanitized unavailable and do not dispatch inference.",
+            "effective_limit": "effective_output=min(1024, configured model output limit, min(4096, model context window)); effective_input=min(3072, configured model input limit, min(4096, model context window)-effective_output); actual input plus output must not exceed min(4096, model context window).",
+            "preserve": "Mandatory safety instructions and current user input.",
+            "reduce_first": "Reduce optional context before mandatory content, including retrieved evidence, memory, observations and periods.",
+            "over_budget": "If mandatory safety instructions and current user input cannot fit the effective input and combined limits, return sanitized context_budget_exceeded without provider inference.",
+            "http_request_bytes_are_tokens": false
+          },
+          "transport": "private service network + mutually authenticated TLS + narrowly scoped service credential",
+          "authorization-boundary": "Consent changes and protected operations serialize under the same per-subject backend lock. Turn persistence atomically checks consent, conversation revision and context dependencies. Withdrawal committed before a protected check denies it; after inference, response release rechecks under this lock. Withdrawal committed before the release check discards output. A response authorized and released before withdrawal cannot be recalled."
         }
       }
     },
@@ -3587,9 +3603,9 @@
       "post": {
         "operationId": "platformAuthorizationRecheck",
         "summary": "Recheck current session, ownership and consent",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -3665,9 +3681,9 @@
       "post": {
         "operationId": "platformConversationTurnAppend",
         "summary": "Atomically append an authorized conversation turn",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -3754,9 +3770,9 @@
       "get": {
         "operationId": "platformMemoryList",
         "summary": "Read owner- and conversation-scoped memory",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -3850,9 +3866,9 @@
       "post": {
         "operationId": "platformMemoryWrite",
         "summary": "Create consented memory",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -3940,9 +3956,9 @@
       "patch": {
         "operationId": "platformMemoryCorrect",
         "summary": "Correct owner-scoped memory",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -4037,9 +4053,9 @@
       "delete": {
         "operationId": "platformMemoryDelete",
         "summary": "Delete owner-scoped memory",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -4119,9 +4135,9 @@
       "post": {
         "operationId": "platformPurge",
         "summary": "Run a scoped purge",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -4209,9 +4225,9 @@
       "post": {
         "operationId": "aiReminderPlan",
         "summary": "Produce an advisory reminder plan",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "ai",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -4287,9 +4303,9 @@
       "post": {
         "operationId": "platformReminderSchedule",
         "summary": "Create or cancel a backend-owned reminder schedule",
-        "description": "Proposal-only shared interface; no runtime integration or real-user processing is enabled. Recheck current authorization and applicable consent.",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
         "x-owner": "platform",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "security": [
           {
             "serviceToken": [
@@ -4371,6 +4387,78 @@
             }
           }
         }
+      }
+    },
+    "/internal/v1/platform/conversations": {
+      "post": {
+        "operationId": "platformConversationCreate",
+        "summary": "Create a persistent backend-owned conversation",
+        "description": "Ratified contract interface; runtime-inactive. Requires current ai_chat and conversation_retention consent. Backend derives subject and assigns an absolute 30-day lifetime.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:write"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ]
       }
     }
   },
@@ -6643,17 +6731,19 @@
           "observation_ai",
           "semantic_memory",
           "reminders",
-          "history_retention"
+          "history_retention",
+          "conversation_retention"
         ],
-        "description": "Proposal-only purpose registry. New AI processing scopes and versions remain pending joint approval; this schema does not activate consent or runtime processing.",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "description": "Ratified purpose registry. Purposes are separate grants; each new interface remains runtime-inactive until coordinated synthetic integration.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "x-proposed-policy-versions": {
           "ai_chat": "v1",
           "cycle_history_ai": "v1",
           "observation_ai": "v1",
           "semantic_memory": "v1",
           "reminders": "v1",
-          "history_retention": "v1"
+          "history_retention": "v1",
+          "conversation_retention": "v1"
         }
       },
       "ConsentRevisionBinding": {
@@ -6679,7 +6769,7 @@
           }
         },
         "description": "Exact effective consent revision and server-owned policy version bound into a proposed service delegation.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ConsentRevisionVector": {
         "type": "array",
@@ -6687,10 +6777,118 @@
           "$ref": "#/components/schemas/ConsentRevisionBinding"
         },
         "minItems": 1,
-        "maxItems": 6,
+        "maxItems": 7,
         "uniqueItems": true,
-        "description": "Sorted by scope; at most one entry per scope. The vector must include the request purpose. For AI chat, include ai_chat and every separately approved data purpose represented in context.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Sorted by scope; at most one entry per scope. Maximum seven entries covers all applicable purposes. Include the operation purpose and only the separate purposes actually used. Persistent chat requires ai_chat and conversation_retention; context use additionally requires cycle_history_ai and/or observation_ai.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-unique-key": "scope",
+        "allOf": [
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "ai_chat"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "cycle_history_ai"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "observation_ai"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "semantic_memory"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "reminders"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "history_retention"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "conversation_retention"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          }
+        ]
       },
       "DelegationProtectedHeader": {
         "type": "object",
@@ -6713,7 +6911,7 @@
           }
         },
         "description": "Proposed compact JWS protected header; accept configured active and bounded-overlap previous keys only.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "DelegationClaims": {
         "type": "object",
@@ -6734,7 +6932,8 @@
           "method",
           "path",
           "body_sha256",
-          "idempotency_key"
+          "idempotency_key",
+          "conversation_id"
         ],
         "properties": {
           "iss": {
@@ -6811,10 +7010,16 @@
             "type": "string",
             "minLength": 16,
             "maxLength": 128
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Backend-owned conversation bound into this request delegation."
           }
         },
-        "description": "Proposed RS256 delegation claims; maximum lifetime 60 seconds and five-second clock skew. Bind SHA-256 of exact transmitted body bytes. Reserve jti atomically across workers through exp plus skew.",
-        "x-contract-status": "proposal-pending-joint-approval",
+        "description": "Ratified proposed RS256 delegation: request-bound, maximum 60-second lifetime, five-second clock skew. Binds subject, conversation, request, purpose, consent, method/path, exact body digest and idempotency key. PostgreSQL jti reservation is shared and atomic.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
         "x-key-rotation": "kid identifies configured key; accept active and bounded-overlap previous keys only; removal revokes immediately."
       },
       "PeriodContext": {
@@ -6848,7 +7053,7 @@
           }
         },
         "description": "Minimal period context. Null end_date remains ongoing/unknown. No account or record ID is supplied to the model.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "SymptomContext": {
         "type": "object",
@@ -6885,7 +7090,7 @@
           }
         },
         "description": "ADR-010 symptom context. Omitted severity remains unknown; zero is an observed subjective score. Notes and identifiers are excluded. Multiple same-day entries do not imply occurrence order.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "BleedingContext": {
         "type": "object",
@@ -7052,7 +7257,7 @@
             }
           }
         ],
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "PrivateContextEnvelope": {
         "type": "object",
@@ -7094,14 +7299,21 @@
             }
           }
         },
-        "description": "Backend-selected bounded context. Trusted as_of_utc is separate; exclude account IDs, notes, cursors and unrelated fields. Empty arrays mean no supplied records, not zero health observations.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Backend-selected context: at most 12 periods, 30 symptoms and 30 bleeding observations. Excludes identity, canonical IDs, links, notes, cursors and dependency records. Missing remains missing; as_of_utc is trusted and separate. Overall transmitted request is capped at 32768 bytes. The independent token budget is 3072 input, 1024 output and 4096 combined, lowered to fit configured model limits.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-inference-token-budget": {
+          "maximum_input_tokens": 3072,
+          "maximum_output_tokens": 1024,
+          "maximum_combined_tokens": 4096
+        }
       },
       "AuthorizationRecheckRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "request_id",
+          "delegation_jti",
+          "subject",
           "lease_id",
           "conversation_id",
           "purpose",
@@ -7128,10 +7340,20 @@
           },
           "consent": {
             "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid",
+            "description": "jti from the verified signed delegation."
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Verified delegation subject; must match current backend session owner."
           }
         },
-        "description": "Recheck session, conversation ownership and current consent before protected reads/writes, response release and every replay.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Recheck the verified delegation binding, current session, owner, consent, conversation state and server-side context dependencies. Dependencies are looked up by request_id and never accepted from the AI caller.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "AuthorizationRecheckReply": {
         "type": "object",
@@ -7158,10 +7380,47 @@
               "session_revoked",
               "unavailable"
             ]
+          },
+          "authorization_lease": {
+            "$ref": "#/components/schemas/AuthorizationLeaseBinding"
           }
         },
-        "description": "Denied or unavailable recheck cancels provider/tool work and discards output. No health data is returned.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Denied/unavailable recheck cancels outstanding work and discards output. An authorized reply carries a lease binding to delegation jti, request ID, subject, conversation and exact consent vector.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "authorized": {
+                  "const": true
+                }
+              },
+              "required": [
+                "authorized"
+              ]
+            },
+            "then": {
+              "properties": {
+                "cancel_request": {
+                  "const": false
+                },
+                "reason": {
+                  "const": "current"
+                }
+              },
+              "required": [
+                "authorization_lease"
+              ]
+            },
+            "else": {
+              "properties": {
+                "cancel_request": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
       },
       "ConversationTurnCommit": {
         "type": "object",
@@ -7198,7 +7457,7 @@
           }
         },
         "description": "Backend-owned atomic append interface. Commit messages and receipt together after current authorization recheck; AI does not persist canonical turns.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "MemoryInterfaceRecord": {
         "type": "object",
@@ -7242,10 +7501,21 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retention_extension_confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
-        "description": "Backend-owned memory. Derived indexes are purgeable AI-side derivatives; current semantic_memory consent is required.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Backend-owned memory. Requires current semantic_memory consent. Expires 30 days after confirmation by default; extension requires separate explicit user confirmation and is capped at 90 days after confirmation. Derived indexes are purgeable AI-side retrieval derivatives.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "GovernedCitation": {
         "type": "object",
@@ -7277,8 +7547,8 @@
             "pattern": "^[0-9a-f]{64}$"
           }
         },
-        "description": "Application-issued citation reference. The model may select only references returned by governed retrieval; it cannot author source metadata, URLs or quotations.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Application-issued reference from governed retrieval only. Validate current approval, exact source/version, retrieved content eligibility and content hash/integrity before use and again before response release. The model cannot author metadata, URLs or quotations.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "IntegrationErrorDetail": {
         "type": "object",
@@ -7300,7 +7570,8 @@
               "result_unavailable",
               "invalid_input",
               "rate_limited",
-              "unavailable"
+              "unavailable",
+              "context_budget_exceeded"
             ]
           },
           "message": {
@@ -7309,8 +7580,8 @@
             "maxLength": 160
           }
         },
-        "description": "Sanitized error detail; exclude identifiers, health values, provider text, SQL and token data.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Sanitized error detail; exclude identifiers, health values, provider text, SQL and token data. context_budget_exceeded means mandatory safety/current-user content cannot fit the effective model budget and inference was not dispatched.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "IntegrationError": {
         "type": "object",
@@ -7330,7 +7601,7 @@
           }
         },
         "description": "Sanitized internal error envelope; responses are no-store.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "PurgeRequest": {
         "type": "object",
@@ -7371,11 +7642,11 @@
             "items": {
               "$ref": "#/components/schemas/IntegrationConsentScope"
             },
-            "maxItems": 6
+            "maxItems": 7
           }
         },
-        "description": "Backend-issued scoped purge. Does not grant ordinary runtime account-deletion authority.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Backend-issued scoped purge. Retry partial failures. Purge AI-side live derivatives within a 24-hour target and reapply tombstones before restored data is made accessible.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "PurgeAcknowledgement": {
         "type": "object",
@@ -7417,8 +7688,8 @@
             "maximum": 86400
           }
         },
-        "description": "No sensitive counts or payloads. Exact retention deadlines and backup expiry remain pending joint approval.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "No sensitive counts or payloads. Withdrawal immediately denies access. Live AI-side derivatives are purged through retryable work with a 24-hour target. Backup expiry is proposed at 35 days for synthetic MVP only; restore must reapply tombstones before access.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ReminderPlanRequest": {
         "type": "object",
@@ -7476,7 +7747,7 @@
           }
         },
         "description": "Backend supplies trusted now_utc and current consent. Planner is advisory and never delivers notifications.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ReminderPlanReply": {
         "type": "object",
@@ -7539,7 +7810,7 @@
           }
         },
         "description": "Advisory plan only. Backend validates and owns durable schedule and delivery.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ReminderScheduleRequest": {
         "type": "object",
@@ -7562,8 +7833,8 @@
             "$ref": "#/components/schemas/ConsentRevisionBinding"
           }
         },
-        "description": "Backend-owned schedule interface; accept only after idempotency and current consent/opt-in rechecks. Delivery channel and copy remain pending.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Backend-owned scheduler interface. Recheck idempotency, current reminders consent and opt-in before enqueue and delivery. Delivery is mock-only; no live notification channel or copy is authorized.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ReminderScheduleReceipt": {
         "type": "object",
@@ -7593,7 +7864,7 @@
           }
         },
         "description": "Synthetic schedule receipt; not evidence of delivery.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "ConversationTurnReceipt": {
         "type": "object",
@@ -7628,7 +7899,7 @@
           }
         },
         "description": "Backend-created receipt for an atomically appended turn; it contains identifiers and revision only.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "MemoryWriteRequest": {
         "type": "object",
@@ -7636,7 +7907,8 @@
         "required": [
           "conversation_id",
           "content",
-          "provenance"
+          "provenance",
+          "user_confirmation_id"
         ],
         "properties": {
           "conversation_id": {
@@ -7655,10 +7927,15 @@
               "generated_summary",
               "application_metadata"
             ]
+          },
+          "user_confirmation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Backend-issued confirmation reference; no memory is persisted without explicit user confirmation."
           }
         },
-        "description": "Proposed backend-owned memory write. Current semantic_memory authorization is required; model output alone cannot create a direct_user record.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "description": "Backend-owned memory write. Current semantic_memory consent is required; model output alone cannot create direct_user provenance or set expiry. Default expiry is 30 days after user confirmation.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "MemoryInterfacePage": {
         "type": "object",
@@ -7688,7 +7965,7 @@
           }
         },
         "description": "Owner- and conversation-scoped memory page; cursor is opaque and never passed to the model.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "AuthorizationLease": {
         "type": "object",
@@ -7717,7 +7994,7 @@
           }
         },
         "description": "Short-lived backend-issued authorization lease. Exact expiry and transport remain pending.",
-        "x-contract-status": "proposal-pending-joint-approval"
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       },
       "DraftInternalChatRequest": {
         "type": "object",
@@ -7744,8 +8021,9 @@
           }
         },
         "description": "Strict stateless AI request. Backend owns and validates conversation ID. No model-supplied identity is accepted. Maximum transmitted body is 32768 bytes; reject over-limit requests before parsing.",
-        "x-contract-status": "proposal-pending-joint-approval",
-        "x-draft-only": true
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-draft-only": false,
+        "x-runtime-active": false
       },
       "DraftInternalChatReply": {
         "type": "object",
@@ -7804,8 +8082,317 @@
             }
           }
         },
-        "x-contract-status": "proposal-pending-joint-approval",
-        "x-draft-only": true
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-draft-only": false,
+        "x-runtime-active": false
+      },
+      "AuthorizationLeaseBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "delegation_jti",
+          "request_id",
+          "subject",
+          "conversation_id",
+          "purpose",
+          "consent",
+          "expires_at"
+        ],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Backend-issued lease expires no later than its delegation and cannot be transferred across delegation jti, request, subject or conversation.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "BackendContextDependencyRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "subject",
+          "conversation_id",
+          "record_type",
+          "canonical_record_id",
+          "revision"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "record_type": {
+            "type": "string",
+            "enum": [
+              "period",
+              "symptom_observation",
+              "bleeding_observation"
+            ]
+          },
+          "canonical_record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "description": "Backend-internal persistence record only; never accepted from or transmitted to the AI service. Backend rechecks every dependency before protected operations, commit, release and replay.",
+        "x-owner": "platform",
+        "x-wire-schema": false,
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "consent"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          }
+        },
+        "description": "Backend creates persistent conversation only with current ai_chat and conversation_retention grants. Subject comes from verified session, not this body.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "created_at",
+          "expires_at",
+          "revision"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "description": "Backend-owned conversation. expires_at is exactly created_at plus 30 days; activity never extends it.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationTombstone": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "original_expires_at",
+          "deleted_at"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Minimal content-free tombstone. Prevents ID resurrection and supports unavailable-result responses until the conversation original absolute expiry; then it and associated metadata can be purged. UUIDs are never reused.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ChatReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "conversation_id",
+          "operation",
+          "idempotency_key_fingerprint",
+          "request_fingerprint",
+          "request_id",
+          "committed_revision",
+          "outcome_status",
+          "expires_at"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "conversation.turn",
+              "conversation.delete"
+            ]
+          },
+          "idempotency_key_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "request_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "committed_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "outcome_status": {
+            "type": "integer",
+            "enum": [
+              200,
+              201,
+              204
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Minimal keyed, non-reversible receipt, no payload or response snapshot. Atomic with turn persistence and expires no later than conversation absolute expiry (maximum 30 days). Deletion invalidates all content receipts but retains its minimal deletion receipt for authorized identical bodyless 204 replay.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "InferenceTokenBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "maximum_input_tokens",
+          "maximum_output_tokens",
+          "maximum_combined_tokens",
+          "effective_model_limit",
+          "accounting_requirement",
+          "mandatory_content",
+          "optional_context_policy",
+          "over_budget_outcome",
+          "input_components",
+          "http_request_bytes_are_tokens"
+        ],
+        "properties": {
+          "maximum_input_tokens": {
+            "const": 3072
+          },
+          "maximum_output_tokens": {
+            "const": 1024
+          },
+          "maximum_combined_tokens": {
+            "const": 4096
+          },
+          "effective_model_limit": {
+            "type": "string",
+            "const": "effective_output=min(1024, configured model output limit, min(4096, model context window)); effective_input=min(3072, configured model input limit, min(4096, model context window)-effective_output); actual input plus output must not exceed min(4096, model context window)."
+          },
+          "accounting_requirement": {
+            "type": "string",
+            "const": "Count rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead. Use a reliable model-and-revision-specific tokenizer or a documented conservative upper bound that includes provider overhead. If neither reliable accounting nor a documented conservative bound is available, fail closed with sanitized unavailable and do not dispatch inference."
+          },
+          "input_components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "system_instructions",
+                "current_user_input",
+                "memory",
+                "observations",
+                "retrieved_evidence",
+                "provider_specific_prompt_overhead"
+              ]
+            },
+            "minItems": 6,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "mandatory_content": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mandatory_safety_instructions",
+                "current_user_input"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true
+          },
+          "optional_context_policy": {
+            "type": "string",
+            "const": "Reduce optional context first, including retrieved evidence, memory, observations and periods; never reduce mandatory content."
+          },
+          "over_budget_outcome": {
+            "type": "string",
+            "const": "If mandatory safety instructions and current user input cannot fit the effective input and combined limits, return sanitized context_budget_exceeded without provider inference."
+          },
+          "http_request_bytes_are_tokens": {
+            "const": false
+          }
+        },
+        "description": "Ratified synthetic-MVP inference budget. These token maxima are independent of the 32768-byte HTTP request cap.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       }
     },
     "responses": {
@@ -8254,7 +8841,7 @@
       }
     }
   },
-  "x-shared-ai-integration-status": "proposal-pending-joint-approval",
+  "x-shared-ai-integration-status": "ratified-contract-only-runtime-inactive",
   "x-proposed-interface-signatures": {
     "ai_chat": {
       "owner": "ai",
