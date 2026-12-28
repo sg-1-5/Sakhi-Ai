@@ -4,6 +4,7 @@ import json
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -145,6 +146,90 @@ def test_database_connectivity_and_migration_schema(session: Session) -> None:
         "periods",
         "idempotency_records",
     } <= set(inspect(session.get_bind()).get_table_names())
+
+
+def test_shared_ai_replay_schema_is_not_exposed_to_application_role(
+    session: Session, migration_session: Session
+) -> None:
+    assert not session.scalar(
+        text("SELECT has_schema_privilege(current_user, 'integration', 'USAGE')")
+    )
+    assert not migration_session.scalar(
+        text(
+            "SELECT has_table_privilege(:role, 'integration.ai_replay_reservations', 'SELECT')"
+        ),
+        {"role": RUNTIME_ROLE},
+    )
+    with pytest.raises(ProgrammingError):
+        session.execute(text("SELECT * FROM integration.ai_replay_reservations"))
+    session.rollback()
+    assert (
+        migration_session.scalar(
+            text("SELECT count(*) FROM integration.ai_replay_reservations")
+        )
+        == 0
+    )
+
+
+def test_ai_replay_role_is_isolated_and_reservation_is_atomic(
+    migration_session: Session,
+) -> None:
+    _require_disposable_database()
+    url = os.environ.get("AI_REPLAY_TEST_URL")
+    if not url:
+        pytest.skip("dedicated replay test role not configured")
+    expected = make_url(MIGRATION_URL)
+    target = make_url(url)
+    if (target.host, target.port, target.database) != (
+        expected.host,
+        expected.port,
+        expected.database,
+    ) or target.username in {expected.username, RUNTIME_ROLE}:
+        raise RuntimeError(
+            "replay role must use the disposable test database and a distinct role"
+        )
+    engine = create_engine(url)
+    token_id = uuid.uuid4()
+    try:
+        assert not migration_session.scalar(
+            text("SELECT has_table_privilege(:role, 'public.accounts', 'SELECT')"),
+            {"role": target.username},
+        )
+        with engine.connect() as conn:
+            assert not conn.scalar(
+                text(
+                    "SELECT has_table_privilege(current_user, 'integration.ai_replay_reservations', 'UPDATE')"
+                )
+            )
+            assert not conn.scalar(
+                text(
+                    "SELECT has_table_privilege(current_user, 'integration.ai_replay_reservations', 'TRUNCATE')"
+                )
+            )
+
+        def reserve() -> bool:
+            with engine.begin() as conn:
+                return (
+                    conn.execute(
+                        text(
+                            "INSERT INTO integration.ai_replay_reservations (issuer,jti,expires_at) VALUES ('synthetic',:id, now() + interval '1 minute') ON CONFLICT (issuer,jti) DO NOTHING RETURNING jti"
+                        ),
+                        {"id": token_id},
+                    ).scalar_one_or_none()
+                    is not None
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            assert sorted(executor.map(lambda _: reserve(), range(2))) == [False, True]
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM integration.ai_replay_reservations WHERE issuer='synthetic' AND jti=:id"
+                ),
+                {"id": token_id},
+            )
+    finally:
+        engine.dispose()
 
 
 def test_model_creation_and_account_scoped_records(session: Session) -> None:
