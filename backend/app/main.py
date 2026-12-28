@@ -1,15 +1,16 @@
+import os
 import uuid
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.access_log import install_history_access_log_redaction
-from app.config import SettingsConfigurationError
+from app.config import SettingsConfigurationError, get_settings
 from app.routes_auth import router as auth_router
 from app.routes_consents import router as consents_router
 from app.routes_cycle_history import router as cycle_history_router
@@ -23,6 +24,49 @@ app.include_router(consents_router)
 app.include_router(cycle_history_router)
 app.include_router(periods_router)
 app.include_router(observations_router)
+
+
+@app.middleware("http")
+async def restrict_demo_writes(request: Request, call_next):
+    try:
+        demo = TypeAdapter(bool).validate_python(os.getenv("SAKHI_DEMO_MODE", "false"))
+        if demo:
+            demo = get_settings().sakhi_demo_mode
+    except (SettingsConfigurationError, ValidationError):
+        return JSONResponse(
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+            content={
+                "error": {
+                    "code": "service_unavailable",
+                    "message": "Service temporarily unavailable.",
+                },
+                "request_id": str(uuid.uuid4()),
+            },
+        )
+    if (
+        demo
+        and request.method not in {"GET", "HEAD", "OPTIONS"}
+        and not (
+            (request.method == "POST" and request.url.path == "/api/v1/auth/login")
+            or (
+                request.method == "DELETE"
+                and request.url.path == "/api/v1/auth/session"
+            )
+        )
+    ):
+        return JSONResponse(
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+            content={
+                "error": {
+                    "code": "demo_read_only",
+                    "message": "Synthetic demo is read-only.",
+                },
+                "request_id": str(uuid.uuid4()),
+            },
+        )
+    return await call_next(request)
 
 
 @app.exception_handler(DBAPIError)

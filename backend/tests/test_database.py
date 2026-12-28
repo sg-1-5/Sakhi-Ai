@@ -4,6 +4,7 @@ import json
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -147,6 +148,90 @@ def test_database_connectivity_and_migration_schema(session: Session) -> None:
     } <= set(inspect(session.get_bind()).get_table_names())
 
 
+def test_shared_ai_replay_schema_is_not_exposed_to_application_role(
+    session: Session, migration_session: Session
+) -> None:
+    assert not session.scalar(
+        text("SELECT has_schema_privilege(current_user, 'integration', 'USAGE')")
+    )
+    assert not migration_session.scalar(
+        text(
+            "SELECT has_table_privilege(:role, 'integration.ai_replay_reservations', 'SELECT')"
+        ),
+        {"role": RUNTIME_ROLE},
+    )
+    with pytest.raises(ProgrammingError):
+        session.execute(text("SELECT * FROM integration.ai_replay_reservations"))
+    session.rollback()
+    assert (
+        migration_session.scalar(
+            text("SELECT count(*) FROM integration.ai_replay_reservations")
+        )
+        == 0
+    )
+
+
+def test_ai_replay_role_is_isolated_and_reservation_is_atomic(
+    migration_session: Session,
+) -> None:
+    _require_disposable_database()
+    url = os.environ.get("AI_REPLAY_TEST_URL")
+    if not url:
+        pytest.skip("dedicated replay test role not configured")
+    expected = make_url(MIGRATION_URL)
+    target = make_url(url)
+    if (target.host, target.port, target.database) != (
+        expected.host,
+        expected.port,
+        expected.database,
+    ) or target.username in {expected.username, RUNTIME_ROLE}:
+        raise RuntimeError(
+            "replay role must use the disposable test database and a distinct role"
+        )
+    engine = create_engine(url)
+    token_id = uuid.uuid4()
+    try:
+        assert not migration_session.scalar(
+            text("SELECT has_table_privilege(:role, 'public.accounts', 'SELECT')"),
+            {"role": target.username},
+        )
+        with engine.connect() as conn:
+            assert not conn.scalar(
+                text(
+                    "SELECT has_table_privilege(current_user, 'integration.ai_replay_reservations', 'UPDATE')"
+                )
+            )
+            assert not conn.scalar(
+                text(
+                    "SELECT has_table_privilege(current_user, 'integration.ai_replay_reservations', 'TRUNCATE')"
+                )
+            )
+
+        def reserve() -> bool:
+            with engine.begin() as conn:
+                return (
+                    conn.execute(
+                        text(
+                            "INSERT INTO integration.ai_replay_reservations (issuer,jti,expires_at) VALUES ('synthetic',:id, now() + interval '1 minute') ON CONFLICT (issuer,jti) DO NOTHING RETURNING jti"
+                        ),
+                        {"id": token_id},
+                    ).scalar_one_or_none()
+                    is not None
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            assert sorted(executor.map(lambda _: reserve(), range(2))) == [False, True]
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM integration.ai_replay_reservations WHERE issuer='synthetic' AND jti=:id"
+                ),
+                {"id": token_id},
+            )
+    finally:
+        engine.dispose()
+
+
 def test_model_creation_and_account_scoped_records(session: Session) -> None:
     account = new_account()
     account.profile = Profile(
@@ -172,6 +257,810 @@ def test_model_creation_and_account_scoped_records(session: Session) -> None:
     assert stored.profile is not None
     assert stored.profile.account_id == account.id
     assert stored.periods[0].account_id == account.id
+
+
+def test_synthetic_ai_storage_owner_and_receipt_boundaries(session: Session) -> None:
+    owner = new_account(f"synthetic-storage-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"synthetic-storage-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    conversation = uuid.uuid4()
+    session.execute(
+        text(
+            "INSERT INTO ai_conversations (id,account_id,created_at,expires_at) VALUES (:id,:owner,now(),now()+interval '30 days')"
+        ),
+        {"id": conversation, "owner": owner.id},
+    )
+    session.execute(
+        text(
+            "INSERT INTO ai_messages (id,account_id,conversation_id,sequence,role,content) VALUES (:id,:owner,:conversation,1,'user','synthetic message')"
+        ),
+        {"id": uuid.uuid4(), "owner": owner.id, "conversation": conversation},
+    )
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(
+            text(
+                "INSERT INTO ai_messages (id,account_id,conversation_id,sequence,role,content) VALUES (:id,:owner,:conversation,2,'user','synthetic message')"
+            ),
+            {"id": uuid.uuid4(), "owner": other.id, "conversation": conversation},
+        )
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(
+            text(
+                "INSERT INTO ai_memories (id,account_id,conversation_id,content,provenance,confirmation_id,confirmed_at,expires_at) VALUES (:id,:owner,:conversation,'synthetic','direct_user',:confirmation,now(),now()+interval '91 days')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "owner": owner.id,
+                "conversation": conversation,
+                "confirmation": uuid.uuid4(),
+            },
+        )
+    assert not session.scalar(
+        text("SELECT has_table_privilege(current_user, 'ai_turn_receipts', 'UPDATE')")
+    )
+    assert not session.scalar(
+        text("SELECT has_table_privilege(current_user, 'ai_turn_receipts', 'TRUNCATE')")
+    )
+    session.rollback()
+
+
+def test_synthetic_context_limits_ownership_and_missing_values(
+    session: Session,
+) -> None:
+    from app.ai_context import assemble_context
+
+    owner = new_account(f"synthetic-context-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"synthetic-context-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    for index in range(14):
+        start = date(2020, 1, 1) + timedelta(days=28 * index)
+        session.add(
+            Period(
+                account_id=owner.id,
+                start_date=start,
+                end_date=None if index == 13 else start + timedelta(days=4),
+                timezone="UTC",
+            )
+        )
+    for index in range(32):
+        session.add(
+            SymptomObservation(
+                account_id=owner.id,
+                date=date(2021, 1, 1) + timedelta(days=index),
+                timezone="UTC",
+                kind="pain",
+                severity=0 if index == 31 else None,
+            )
+        )
+    session.add(
+        BleedingObservation(
+            account_id=owner.id,
+            date=date(2021, 3, 1),
+            timezone="UTC",
+            flow="unknown",
+            overflow=False,
+            leakage_count=0,
+            window_start=datetime(2021, 3, 1, tzinfo=UTC),
+            observation_minutes=60,
+            window_complete=True,
+        )
+    )
+    session.add(
+        SymptomObservation(
+            account_id=other.id,
+            date=date(2021, 3, 1),
+            timezone="UTC",
+            kind="mood",
+            severity=9,
+        )
+    )
+    session.flush()
+    context, dependencies = assemble_context(
+        session,
+        owner.id,
+        include_cycles=True,
+        include_observations=True,
+        as_of_utc=datetime(2022, 1, 1, tzinfo=UTC),
+    )
+    assert len(context["periods"]) == 12 and len(context["symptoms"]) == 30
+    assert context["periods"][-1]["end_date"] is None
+    assert context["periods"] == sorted(
+        context["periods"], key=lambda item: item["start_date"]
+    )
+    assert context["symptoms"][0]["severity"] == 0
+    assert "severity" not in context["symptoms"][1]
+    assert (
+        context["bleeding"][0]["overflow"] is False
+        and context["bleeding"][0]["leakage_count"] == 0
+    )
+    assert context["bleeding"][0]["flow"] == "unknown"
+    assert all(item["kind"] != "mood" for item in context["symptoms"])
+    assert len(dependencies) == 43
+    assert all(
+        "id" not in item and "period_id" not in item
+        for group in ("periods", "symptoms", "bleeding")
+        for item in context[group]
+    )
+    empty, dependencies = assemble_context(
+        session,
+        owner.id,
+        include_cycles=False,
+        include_observations=False,
+        as_of_utc=datetime(2022, 1, 1, tzinfo=UTC),
+    )
+    assert (
+        not dependencies
+        and not empty["periods"]
+        and not empty["symptoms"]
+        and not empty["bleeding"]
+    )
+    session.rollback()
+
+
+def test_synthetic_authorization_rechecks_consent_and_dependencies(
+    session: Session,
+) -> None:
+    from app.ai_authorization import (
+        AuthorizationDenied,
+        recheck_authorization,
+        recheck_lease,
+    )
+    from app.ai_conversations import create_conversation
+
+    owner = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    browser_session = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    period = Period(account_id=owner.id, start_date=date(2020, 1, 1), timezone="UTC")
+    session.add_all([browser_session, period])
+    for scope in ("ai_chat", "conversation_retention", "cycle_history_ai"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="x" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    kwargs = {
+        "account_id": owner.id,
+        "session_id": browser_session.id,
+        "scopes": frozenset({"ai_chat", "conversation_retention", "cycle_history_ai"}),
+    }
+    vector = recheck_authorization(session, settings, **kwargs)
+    recheck_authorization(
+        session,
+        settings,
+        **kwargs,
+        expected_consent=vector,
+        dependencies=(("period", period.id, period.revision),),
+    )
+    conversation = create_conversation(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser_session.id,
+        consent=vector,
+    )
+    assert conversation["expires_at"] - conversation["created_at"] == timedelta(days=30)
+    assert conversation["revision"] == 1
+    conversation_id = conversation["conversation_id"]
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session_id, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner.id,
+            "conversation": conversation_id,
+            "request": request_id,
+            "jti": jti,
+            "session_id": browser_session.id,
+            "vector": json.dumps(
+                [
+                    {"scope": scope, "revision": revision, "policy_version": policy}
+                    for scope, revision, policy in vector
+                ]
+            ),
+            "expiry": datetime.now(UTC) + timedelta(minutes=1),
+        },
+    )
+    session.execute(
+        text(
+            "INSERT INTO ai_context_dependencies (lease_id, record_kind, record_id, revision) VALUES (:lease, 'period', :record, :revision)"
+        ),
+        {"lease": lease_id, "record": period.id, "revision": period.revision},
+    )
+    lease_args = {
+        "lease_id": lease_id,
+        "request_id": request_id,
+        "delegation_jti": jti,
+        "account_id": owner.id,
+        "conversation_id": conversation_id,
+        "expected_consent": vector,
+    }
+    recheck_lease(session, settings, **lease_args)
+    with pytest.raises(AuthorizationDenied):
+        recheck_lease(
+            session, settings, **{**lease_args, "delegation_jti": uuid.uuid4()}
+        )
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **{**kwargs, "account_id": other.id})
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(
+            session,
+            settings,
+            **kwargs,
+            dependencies=(("period", period.id, period.revision + 1),),
+        )
+    browser_session.revoked_at = datetime.now(UTC)
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs)
+    browser_session.revoked_at = None
+    browser_session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs)
+    browser_session.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    session.flush()
+    session.add(
+        ConsentEvent(
+            account_id=owner.id,
+            scope="cycle_history_ai",
+            granted=False,
+            policy_version="v1",
+            revision=2,
+        )
+    )
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs, expected_consent=vector)
+    with pytest.raises(AuthorizationDenied):
+        recheck_lease(session, settings, **lease_args)
+    session.rollback()
+
+
+def test_private_ai_handlers_fail_closed_and_recheck_lease(
+    session: Session, monkeypatch
+) -> None:
+    from app.ai_authorization import recheck_authorization
+    from app.ai_conversations import create_conversation
+    from app.internal_ai import app as internal_app
+
+    owner = new_account(f"internal-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    browser = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session.add(browser)
+    for scope in ("ai_chat", "conversation_retention"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="x" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    vector = recheck_authorization(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser.id,
+        scopes=frozenset({"ai_chat", "conversation_retention"}),
+    )
+    conversation = create_conversation(
+        session, settings, account_id=owner.id, session_id=browser.id, consent=vector
+    )
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    vector_json = [
+        {"scope": scope, "revision": revision, "policy_version": version}
+        for scope, revision, version in vector
+    ]
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner.id,
+            "conversation": conversation["conversation_id"],
+            "request": request_id,
+            "jti": jti,
+            "session": browser.id,
+            "vector": json.dumps(vector_json),
+            "expiry": datetime.now(UTC) + timedelta(minutes=1),
+        },
+    )
+    tokens = {
+        "authorization:lease": "a" * 32,
+        "authorization:recheck": "b" * 32,
+        "context:read": "c" * 32,
+        "sources:validate": "d" * 32,
+        "chat:read": "e" * 32,
+    }
+    monkeypatch.setenv("SAKHI_PLATFORM_SERVICE_TOKENS_JSON", json.dumps(tokens))
+    internal_app.dependency_overrides[get_db] = lambda: session
+    internal_app.dependency_overrides[get_settings] = lambda: settings
+    monkeypatch.setattr(session, "commit", session.flush)
+    monkeypatch.setattr(session, "rollback", session.flush)
+    payload = {
+        "request_id": str(request_id),
+        "delegation_jti": str(jti),
+        "subject": str(owner.id),
+        "conversation_id": str(conversation["conversation_id"]),
+    }
+
+    async def trusted(scope, receive, send):
+        scope["sakhi.mtls_verified"] = True
+        await internal_app(scope, receive, send)
+
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=internal_app), base_url="http://test"
+        ) as client:
+            denied = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["authorization:lease"]},
+            )
+            assert (
+                denied.status_code == 403
+                and denied.headers["cache-control"] == "no-store"
+            )
+        async with AsyncClient(
+            transport=ASGITransport(app=trusted), base_url="https://test"
+        ) as client:
+            wrong_scope = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert wrong_scope.status_code == 403
+            resolved = await client.post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                json=payload,
+                headers={"Authorization": "Bearer " + tokens["authorization:lease"]},
+            )
+            assert resolved.status_code == 200 and resolved.json()["lease_id"] == str(
+                lease_id
+            )
+            context = await client.post(
+                "/internal/v1/platform/context",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "lease_id": str(lease_id),
+                },
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert context.status_code == 200 and context.json()["periods"] == []
+            check = await client.post(
+                "/internal/v1/platform/authorization/recheck",
+                json={
+                    **payload,
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": vector_json,
+                },
+                headers={"Authorization": "Bearer " + tokens["authorization:recheck"]},
+            )
+            assert check.status_code == 200 and check.json()["authorized"] is True
+            citations = await client.post(
+                "/internal/v1/platform/citations/validate",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "citations": [
+                        {
+                            "source_id": "synthetic",
+                            "source_version": "v1",
+                            "locator": "p1",
+                            "content_sha256": "0" * 64,
+                        }
+                    ],
+                },
+                headers={"Authorization": "Bearer " + tokens["sources:validate"]},
+            )
+            assert citations.status_code == 200 and citations.json()["eligible"] == []
+            denied = await client.post(
+                "/internal/v1/platform/authorization/recheck",
+                json={
+                    **payload,
+                    "subject": str(uuid.uuid4()),
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": vector_json,
+                },
+                headers={"Authorization": "Bearer " + tokens["authorization:recheck"]},
+            )
+            assert denied.status_code == 200 and denied.json()["authorized"] is False
+            browser.revoked_at = datetime.now(UTC)
+            session.flush()
+            denied_context = await client.post(
+                "/internal/v1/platform/context",
+                json={
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation["conversation_id"]),
+                    "lease_id": str(lease_id),
+                },
+                headers={"Authorization": "Bearer " + tokens["context:read"]},
+            )
+            assert denied_context.status_code == 403
+            assert denied_context.headers["cache-control"] == "no-store"
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        internal_app.dependency_overrides.clear()
+
+
+def test_private_handlers_over_mutual_tls(
+    session: Session, migration_session: Session, tmp_path
+) -> None:
+    import ipaddress
+    import socket
+    import ssl
+    import subprocess
+    import sys
+    import time
+
+    import httpx
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    def issue(
+        common_name, issuer_cert=None, issuer_key=None, *, ca=False, server=False
+    ):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+        now = datetime.now(UTC)
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(issuer_cert.subject if issuer_cert else name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(
+                x509.BasicConstraints(ca=ca, path_length=None), critical=True
+            )
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                    (issuer_key or key).public_key()
+                ),
+                critical=False,
+            )
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=not ca,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=ca,
+                    crl_sign=ca,
+                    encipher_only=None,
+                    decipher_only=None,
+                ),
+                critical=True,
+            )
+        )
+        if not ca:
+            builder = builder.add_extension(
+                x509.ExtendedKeyUsage(
+                    [
+                        ExtendedKeyUsageOID.SERVER_AUTH
+                        if server
+                        else ExtendedKeyUsageOID.CLIENT_AUTH
+                    ]
+                ),
+                critical=False,
+            )
+        if server:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName(
+                    [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                ),
+                critical=False,
+            )
+        return key, builder.sign(issuer_key or key, hashes.SHA256())
+
+    def write_key(name, key, cert):
+        key_path, cert_path = tmp_path / f"{name}.key", tmp_path / f"{name}.pem"
+        key_path.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        return key_path, cert_path
+
+    ca_key, ca_cert = issue("synthetic test ca", ca=True)
+    server_key, server_cert = issue("synthetic server", ca_cert, ca_key, server=True)
+    client_key, client_cert = issue("synthetic client", ca_cert, ca_key)
+    rogue_ca_key, rogue_ca = issue("untrusted test ca", ca=True)
+    rogue_key, rogue_cert = issue("untrusted client", rogue_ca, rogue_ca_key)
+    _, ca_path = write_key("ca", ca_key, ca_cert)
+    server_key_path, server_cert_path = write_key("server", server_key, server_cert)
+    client_key_path, client_cert_path = write_key("client", client_key, client_cert)
+    rogue_key_path, rogue_cert_path = write_key("rogue", rogue_key, rogue_cert)
+
+    owner = new_account(f"mtls-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    browser = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session.add(browser)
+    for scope in ("ai_chat", "conversation_retention"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    from app.ai_authorization import recheck_authorization
+    from app.ai_conversations import create_conversation
+
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    vector = recheck_authorization(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser.id,
+        scopes=frozenset({"ai_chat", "conversation_retention"}),
+    )
+    conversation = create_conversation(
+        session, settings, account_id=owner.id, session_id=browser.id, consent=vector
+    )
+    owner_id, conversation_id, session_id = (
+        owner.id,
+        conversation["conversation_id"],
+        browser.id,
+    )
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    consent = [
+        {"scope": scope, "revision": revision, "policy_version": version}
+        for scope, revision, version in vector
+    ]
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session_id, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner_id,
+            "conversation": conversation_id,
+            "request": request_id,
+            "jti": jti,
+            "session_id": session_id,
+            "vector": json.dumps(consent),
+            "expiry": datetime.now(UTC) + timedelta(minutes=3),
+        },
+    )
+    session.commit()
+    tokens = {
+        "authorization:lease": "a" * 32,
+        "authorization:recheck": "b" * 32,
+        "context:read": "c" * 32,
+        "sources:validate": "d" * 32,
+        "chat:read": "e" * 32,
+    }
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "DATABASE_URL": RUNTIME_URL,
+            "AUTH_SECRET_KEY": "s" * 32,
+            "ENVIRONMENT": "test",
+            "SYNTHETIC_AI_ENABLED": "true",
+            "SAKHI_PRIVATE_SERVER_CERT": str(server_cert_path),
+            "SAKHI_PRIVATE_SERVER_KEY": str(server_key_path),
+            "SAKHI_PRIVATE_CLIENT_CA": str(ca_path),
+            "SAKHI_PRIVATE_BIND_PORT": str(port),
+            "SAKHI_PLATFORM_SERVICE_TOKENS_JSON": json.dumps(tokens),
+        }
+    )
+    env.pop("SAKHI_DEMO_MODE", None)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "app.private_server"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    payload = {
+        "request_id": str(request_id),
+        "delegation_jti": str(jti),
+        "subject": str(owner_id),
+        "conversation_id": str(conversation_id),
+    }
+    url = f"https://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    break
+            except OSError:
+                if time.monotonic() >= deadline or process.poll() is not None:
+                    pytest.fail("private mTLS server did not start")
+                time.sleep(0.1)
+        for certpair in (None, (rogue_cert_path, rogue_key_path)):
+            context = ssl.create_default_context(cafile=str(ca_path))
+            if certpair:
+                context.load_cert_chain(str(certpair[0]), str(certpair[1]))
+            with (
+                httpx.Client(verify=context, timeout=3, trust_env=False) as client,
+                pytest.raises(httpx.TransportError),
+            ):
+                client.post(
+                    url + "/internal/v1/platform/authorization/leases/resolve",
+                    json=payload,
+                    headers={
+                        "Authorization": "Bearer " + tokens["authorization:lease"],
+                        "X-Client-Cert-Verified": "true",
+                    },
+                )
+        context = ssl.create_default_context(cafile=str(ca_path))
+        context.load_cert_chain(str(client_cert_path), str(client_key_path))
+        with httpx.Client(verify=context, timeout=5, trust_env=False) as client:
+
+            def post(path, scope, body):
+                return client.post(
+                    url + path,
+                    json=body,
+                    headers={"Authorization": "Bearer " + tokens[scope]},
+                )
+
+            resolved = post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                "authorization:lease",
+                payload,
+            )
+            assert resolved.status_code == 200 and resolved.json()["lease_id"] == str(
+                lease_id
+            )
+            read_headers = {
+                "Authorization": "Bearer " + tokens["chat:read"],
+                "X-Request-ID": str(request_id),
+                "X-Authorization-Lease-ID": str(lease_id),
+            }
+            conversation_response = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers=read_headers,
+            )
+            assert (
+                conversation_response.status_code == 200
+                and conversation_response.json()["revision"] == 1
+            )
+            invalid_read = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers={**read_headers, "X-Authorization-Lease-ID": str(uuid.uuid4())},
+            )
+            assert invalid_read.status_code == 403
+            wrong_request = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers={**read_headers, "X-Request-ID": str(uuid.uuid4())},
+            )
+            assert wrong_request.status_code == 403
+            other_conversation = client.get(
+                url + f"/internal/v1/platform/conversations/{uuid.uuid4()}",
+                headers=read_headers,
+            )
+            assert other_conversation.status_code == 403
+            check = post(
+                "/internal/v1/platform/authorization/recheck",
+                "authorization:recheck",
+                {
+                    **payload,
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": consent,
+                },
+            )
+            assert check.status_code == 200 and check.json()["authorized"] is True
+            context_response = post(
+                "/internal/v1/platform/context",
+                "context:read",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "lease_id": str(lease_id),
+                },
+            )
+            assert (
+                context_response.status_code == 200
+                and context_response.json()["periods"] == []
+            )
+            citations = post(
+                "/internal/v1/platform/citations/validate",
+                "sources:validate",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "citations": [],
+                },
+            )
+            assert citations.status_code == 200 and citations.json()["eligible"] == []
+            wrong_scope = post(
+                "/internal/v1/platform/context",
+                "authorization:lease",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "lease_id": str(lease_id),
+                },
+            )
+            assert (
+                wrong_scope.status_code == 403
+                and wrong_scope.headers["cache-control"] == "no-store"
+            )
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        migration_session.execute(
+            delete(ConsentEvent).where(ConsentEvent.account_id == owner_id)
+        )
+        migration_session.execute(delete(Account).where(Account.id == owner_id))
+        migration_session.commit()
 
 
 def test_required_fields_and_foreign_keys(session: Session) -> None:
@@ -723,6 +1612,89 @@ def test_expired_and_cross_session_csrf_tokens_do_not_authorize(
     assert first_login.status_code == 200
     assert cross_session.status_code == 403
     assert expired.status_code == 401
+
+
+def test_synthetic_ai_consent_requires_explicit_enablement_and_allows_withdrawal(
+    session: Session, migration_session: Session
+) -> None:
+    unique = uuid.uuid4().hex
+    email = f"synthetic-ai-{unique}@example.test"
+    disabled = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    enabled = Settings(
+        database_url=RUNTIME_URL, auth_secret_key="s" * 32, synthetic_ai_enabled=True
+    )
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        with factory() as request_session:
+            yield request_session
+
+    async def exercise():
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: disabled
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                credentials = {"email": email, "password": "synthetic-password-2030"}
+                origin = {"Origin": "http://127.0.0.1:3000"}
+                registered = await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        **origin,
+                        "Idempotency-Key": f"synthetic-register-{unique}",
+                    },
+                    json=credentials,
+                )
+                assert registered.status_code == 201
+                login = await client.post(
+                    "/api/v1/auth/login", headers=origin, json=credentials
+                )
+                headers = {**origin, "X-CSRF-Token": login.json()["csrf_token"]}
+                grant = {"scope": "ai_chat", "granted": True, "policy_version": "v1"}
+                denied = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"disabled-{unique}"},
+                    json=grant,
+                )
+                app.dependency_overrides[get_settings] = lambda: enabled
+                accepted = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"enabled-{unique}"},
+                    json=grant,
+                )
+                replay = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"enabled-{unique}"},
+                    json=grant,
+                )
+                app.dependency_overrides[get_settings] = lambda: disabled
+                withdrawal = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"withdraw-{unique}"},
+                    json={**grant, "granted": False},
+                )
+                return registered.json()["id"], denied, accepted, replay, withdrawal
+        finally:
+            app.dependency_overrides.clear()
+
+    account_id, denied, accepted, replay, withdrawal = asyncio.run(exercise())
+    try:
+        assert denied.status_code == 403
+        assert (
+            accepted.status_code == replay.status_code == withdrawal.status_code == 200
+        )
+        assert accepted.json() == replay.json()
+        assert withdrawal.json()["revision"] == accepted.json()["revision"] + 1
+        assert withdrawal.json()["granted"] is False
+        assert not has_affirmative_consent(
+            session, UUID(account_id), "ai_chat", synthetic_ai_enabled=True
+        )
+    finally:
+        migration_session.execute(
+            delete(ConsentEvent).where(ConsentEvent.account_id == UUID(account_id))
+        )
+        migration_session.commit()
 
 
 def test_consent_effective_state_replay_and_history(session: Session) -> None:

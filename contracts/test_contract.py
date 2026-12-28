@@ -15,6 +15,59 @@ OPERATIONS = {
 
 
 class ContractFixturesTest(unittest.TestCase):
+    def test_jointly_approved_runtime_wire_operations(self):
+        paths = SPEC["paths"]
+        operations = (
+            (
+                "/internal/v1/platform/authorization/leases/resolve",
+                "post",
+                "authorization:lease",
+            ),
+            (
+                "/internal/v1/platform/conversations/{conversation_id}",
+                "get",
+                "chat:read",
+            ),
+            ("/internal/v1/platform/context", "post", "context:read"),
+            ("/internal/v1/platform/citations/validate", "post", "sources:validate"),
+        )
+        for path, method, scope in operations:
+            with self.subTest(path=path):
+                operation = paths[path][method]
+                self.assertEqual(operation["security"], [{"serviceToken": [scope]}])
+                self.assertEqual(
+                    operation["responses"]["200"]["headers"]["Cache-Control"]["schema"][
+                        "enum"
+                    ],
+                    ["no-store"],
+                )
+        schemas = SPEC["components"]["schemas"]
+        conversation = paths["/internal/v1/platform/conversations/{conversation_id}"][
+            "get"
+        ]
+        self.assertEqual(
+            {
+                p["name"]
+                for p in conversation["parameters"]
+                if p["in"] == "header" and p["required"]
+            },
+            {"X-Request-ID", "X-Authorization-Lease-ID"},
+        )
+        self.assertEqual(
+            set(schemas["AuthorizationLeaseResolveRequest"]["required"]),
+            {"request_id", "delegation_jti", "subject", "conversation_id"},
+        )
+        self.assertEqual(
+            set(schemas["AuthorizedContextRequest"]["required"]),
+            {"request_id", "conversation_id", "lease_id"},
+        )
+        self.assertEqual(
+            schemas["CitationEligibilityRequest"]["properties"]["citations"][
+                "maxItems"
+            ],
+            5,
+        )
+
     def validate_schema(self, schema, example):
         # Keep OpenAPI component pointers resolvable from each schema root.
         validator = Draft202012Validator(
@@ -206,6 +259,19 @@ class ContractFixturesTest(unittest.TestCase):
         )
         self.assertIn(
             "conversation_retention", schemas["IntegrationConsentScope"]["enum"]
+        )
+        synthetic_scopes = {
+            "ai_chat",
+            "conversation_retention",
+            "cycle_history_ai",
+            "observation_ai",
+        }
+        for schema in ("Consent", "ConsentChange"):
+            self.assertTrue(
+                synthetic_scopes <= set(schemas[schema]["properties"]["scope"]["enum"])
+            )
+        self.assertIn(
+            "joint review", SPEC["paths"]["/api/v1/consents"]["put"]["description"]
         )
         self.assertEqual(schemas["ConsentRevisionVector"]["maxItems"], 7)
         self.assertEqual(schemas["ConsentRevisionVector"]["x-unique-key"], "scope")

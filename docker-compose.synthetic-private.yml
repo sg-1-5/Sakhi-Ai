@@ -1,0 +1,30 @@
+# Synthetic test overlay only. Use an isolated Compose project and disposable
+# *_test database. The private listener publishes no host ports.
+services:
+  platform-private:
+    profiles: ["synthetic-ai"]
+    build: ./backend
+    command: ["python", "-m", "app.private_server"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_RUNTIME_USER:?Set synthetic runtime user}:${POSTGRES_RUNTIME_PASSWORD:?Set synthetic runtime password}@postgres:5432/${POSTGRES_DB:?Set disposable test database}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?Set synthetic auth key}
+      ENVIRONMENT: test
+      SYNTHETIC_AI_ENABLED: "true"
+      SAKHI_PRIVATE_BIND_HOST: 0.0.0.0
+      SAKHI_PRIVATE_BIND_PORT: "8443"
+      SAKHI_PRIVATE_SERVER_CERT: /run/sakhi-tls/server.pem
+      SAKHI_PRIVATE_SERVER_KEY: /run/sakhi-tls/server.key
+      SAKHI_PRIVATE_CLIENT_CA: /run/sakhi-tls/client-ca.pem
+      SAKHI_PLATFORM_SERVICE_TOKENS_JSON: ${SAKHI_PLATFORM_SERVICE_TOKENS_JSON:?Set synthetic scoped service tokens}
+    volumes:
+      - ${SYNTHETIC_MTLS_DIR:?Set synthetic mTLS directory}:/run/sakhi-tls:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [default, synthetic-private]
+  ai-service:
+    networks: [default, synthetic-private]
+
+networks:
+  synthetic-private:
+    internal: true
