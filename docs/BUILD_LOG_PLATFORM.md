@@ -723,6 +723,29 @@ Added authenticated reminder and chat demonstration pages to the merged dashboar
 
 The browser previews used synthetic responses only and automated WCAG A/AA checks at mobile width found no violations. Real notification delivery, actual AI chat, persistent preview preferences, external telemetry review and production HTTPS-cookie verification remain outside this milestone. The calendar and expiry browser assertions were test-only changes; their production components were preserved.
 
+## ADR-011 shared contract ratification - 2026-12-24
+
+Recorded Developer 1 and Developer 2's explicitly approved final resolutions, as supplied for this ratification. Ratified the contract-only purpose registry and separate consent scopes; 30-day absolute persistent conversation lifetime; conversation-retention consent; backend ownership and atomic turn/receipt persistence; shared PostgreSQL replay reservation under restricted credentials; authorization/dependency checks and withdrawal serialization; replay, deletion and tombstone semantics; 24-hour live-derivative purge target; proposed 35-day synthetic-MVP backup expiry; governed citations; private authenticated service communication; and backend-owned mock-only reminder scheduling. ADR-010 is unchanged. The active AI chat contract remains compatible and the new OpenAPI interfaces remain runtime-inactive. Synthetic integration is authorized only; real health-data processing, clinical use and public deployment are not authorized.
+
+The existing 32,768-byte body cap is retained. No exact model-token budget appears in the approved packet available in this checkout, so it remains an explicit open decision and is not guessed. Updated OpenAPI, fixtures, contract regressions, ADR-011 and memory design. No runtime implementation, database migration, commit, push, merge or deployment was performed.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed**. Includes active-contract compatibility, all seven consent scopes, unique vector scopes, delegated lease bindings, bounded context, new lifecycle/replay fixtures, ADR-010 rules and sanitized outcomes. |
+| JSON parse and `Draft202012Validator.check_schema` over `contracts/v1/openapi.json` | **Passed**; all 82 component schemas valid. `contracts/v1/mocks.json` parsed; operation fixtures validate in the focused suite. |
+| `git diff --check` | Passed; no whitespace errors. |
+| `ruff check contracts` / `ruff format --check contracts/test_contract.py` | Not run: Ruff is not installed in the available environment (`ruff: command not found`; `python -m ruff`: no module named `ruff`). |
+
+## ADR-011 synthetic-MVP token budget resolution - 2026-12-24
+
+Developer 1 and Developer 2's explicitly approved final resolution now sets **3,072 input**, **1,024 generated output**, and **4,096 combined** token ceilings, retaining the separate **32,768-byte** HTTP body cap. The effective budget is lowered for configured model input/output/context limits. Accounting includes rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead; it requires reliable model/revision-specific token accounting or a documented conservative bound. Mandatory safety instructions and current user input are preserved, optional context is reduced first, and an unfit mandatory prompt returns sanitized `context_budget_exceeded` without provider inference. ADR-011 no longer has an open token-budget item. Runtime remains unchanged.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed** after the token-budget fixture and error regression updates. |
+| OpenAPI component schema validation with `Draft202012Validator.check_schema` | **83 schemas valid**; OpenAPI and mocks JSON parsed. |
+| `git diff --check` | Passed; no whitespace errors. |
+
 ## Sprint 4A platform privacy boundary - 2026-12-24
 
 Extended the existing Uvicorn access-log filter to replace period-record path identifiers with `{record}` and strip query strings from period collection and record URLs. The prior filter handled only cycle-history query strings. Five focused access-log cases passed after the final change; backend Ruff lint and changed-file formatting passed. The final complete restricted-role PostgreSQL backend suite passed **60 tests, 0 failed, 0 skipped**. The isolated Docker stack rejected an unsigned AI internal chat request with HTTP **401**, and the backend has no public `/api/v1/chat` route (HTTP **404**). No live AI path, signing key, consent scope or shared contract was added. Reverse-proxy, Next and APM telemetry remain deployment verification requirements.
@@ -813,6 +836,29 @@ At the start of this verification, `feature/platform-final-integration` was alre
 Only the new `sakhi_obs_pr31_check` Compose containers, network, synthetic volume, ignored `.env` and untracked override were removed. Existing development databases, containers and other worktrees were untouched. No confirmed integration regression was found. The build-log update remains uncommitted by request; hosted PR CI and production telemetry were not verified in this local check.
 
 
+## PR #32 review findings - 2026-12-24
+
+Added revision `20261224_06` and aligned the ORM check so a non-null replacement count requires a non-null named product. Restricted-runtime PostgreSQL regressions cover null, other, mixed, zero, positive and missing counts. The complete backend suite passed **80 tests, 0 failed, 0 skipped**; shared contracts passed **5 tests**. Fresh migration upgrade, downgrade to `20261224_05`, and reapplication passed on disposable `sakhi_review32` PostgreSQL. Backend Ruff, changed-file formatting, pip check and whitespace checks passed. The disposable container, volume and synthetic configuration were removed.
+
+A deterministic one-second transaction delay confirms the receipt timestamp is sampled before commit; expiry may occur early. ADR-010 requires exactly 604800 seconds after commit. No non-atomic post-commit write or contract change was introduced. Exact anchoring remains unresolved: jointly decide whether to retain the existing atomic transaction with a precisely defined pre-commit server timestamp, or approve and verify a database commit-timestamp mechanism and its operational guarantees. Until then this finding blocks acceptance.
+
+
+## Observation persistence hotfix verification - 2026-12-28
+
+Both developers explicitly approved amending ADR-010: observation receipt expiry is exactly 604800 seconds after a trusted server UTC timestamp sampled at the end of mutation processing immediately before the atomic commit; commit latency can shorten the post-commit replay window. Renamed the receipt timestamp to `recorded_at` through reversible migration `20261224_06`, retained atomic receipt and mutation persistence and fixed the nullable product-type CHECK in both migration and ORM. The earlier unresolved timestamp note above describes the state before this joint amendment.
+
+The complete restricted-runtime PostgreSQL suite passed **82 tests, 0 failed, 0 skipped**, including null/mixed/named product count checks, delayed commit, exact expiry boundary, rollback and concurrent duplicate requests. The first run reported **81 passed, 1 failed** from a test-only Python clock scoping error; after correction the full suite passed. Fresh upgrade, downgrade to `20261224_05` and reapplication succeeded. Shared contract tests passed **5/5**, JSON validation passed, backend and contract Ruff and changed-file formatting passed, pip check and Git whitespace passed. The isolated `sakhi_hotfix_test` database was used; the existing synthetic demo was preserved.
+
+
+## PR #34 review corrections - 2026-12-28
+
+Migration `20261224_06` now creates its replacement-product check `NOT VALID`: legacy observations with a count and missing product remain unchanged, while inserts and updates are constrained. An isolated migration regression inserted a legacy incompatible row at revision 05, upgraded to 06, confirmed the row and count were preserved and verified a restricted runtime update is rejected. Remediation requires a separate joint decision; the database design documents private inventory and later explicit constraint validation.
+
+Receipt creation now computes the keyed state fingerprint first, flushes the mutation, and executes a single PostgreSQL insert using `clock_timestamp()` materialized once for both the recorded timestamp and 604800-second expiry. Commit follows immediately, with the mutation and receipt in the same transaction. A delayed-flush regression verifies the recorded timestamp follows the delayed mutation flush; existing delayed-commit, exact expiry, rollback and concurrency regressions remain.
+
+Disposable restricted-role backend suite: **84 passed, 0 failed, 0 skipped**. The first run had **83 passed, 1 failed** due to recursion in the new test's flush hook; fixed the test and reran the full suite. Fresh upgrade, downgrade to revision 05 and reapplication passed.
+
+
 ## Deployment preparation - 2026-12-28
 
 Prepared a separate synthetic tester Compose configuration and Linux runbook based on `origin/develop` `2e3ce2f`. Only Caddy publishes host ports; frontend, backend, PostgreSQL and mock AI use private networks. Caddy requires tester basic authentication and blocks public registration. The backend uses production Secure cookies and an explicit HTTPS origin; the frontend uses a production Next build with the backend rewrite fixed at build time. The AI service is isolated, and reminder/chat remain previews. This preparation does not authorize deployment or real health data.
@@ -836,3 +882,8 @@ Shared contract tests passed **5/5**. Unauthenticated cycle history returned 401
 Added `deployment/restore.sh` and documented a separate-project restore workflow. The script validates a trusted custom-format dump, creates only a new explicitly named `_restore` database, refuses the ordinary deployment project and existing targets, and runs `pg_restore --exit-on-error --no-owner` without dropping databases. Operators must verify grants, ownership, migration access and data before any cutover; failure can leave a partial new database.
 
 In disposable Compose project `sakhi_restore_review`, the script restored a synthetic fixture and a migrated Sakhi schema to separate new databases; the full restore contained Alembic revision `20261224_05` and the synthetic row. Repeating the first restore returned exit 1 because the target already existed; source and restored rows both remained intact. Initial script execution found and fixed a shell quote error. The first migration attempt failed because the test-only table was owned by the admin rather than migration role; after correcting that temporary table's owner, migration and full-schema restore passed. Git Bash syntax and `git diff --check` passed. Existing development and demo databases were not used. No production cutover, encryption verification or application-level restored-database acceptance was performed.
+
+
+## Deployment branch develop integration - 2026-12-28
+
+Integrated `origin/develop` `2b94155` locally, retaining the PR #33 ADR-011 and PR #34 observation history together with all deployment, restricted-demo and restore entries. Updated the deployment runbook to reflect that the observation hotfix is now merged. Shared contract tests passed **5/5**, demo-mode backend tests **7/7**, backend and contract Ruff passed, and Git whitespace checks passed. PostgreSQL integration and full-stack deployment rehearsal were not repeated for this documentation conflict resolution.
