@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -213,6 +213,44 @@ def resolve_lease(
             "subject": row.account_id,
             "conversation_id": row.conversation_id,
             "expires_at": row.expires_at,
+        }
+    except AuthorizationDenied:
+        raise HTTPException(status_code=403, detail="authorization_denied") from None
+    finally:
+        db.rollback()
+
+
+@app.get("/internal/v1/platform/conversations/{conversation_id}")
+def read_conversation(
+    conversation_id: UUID,
+    request: Request,
+    request_id: Annotated[UUID, Header(alias="X-Request-ID")],
+    lease_id: Annotated[UUID, Header(alias="X-Authorization-Lease-ID")],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+):
+    require_service(request, "chat:read", settings)
+    try:
+        lease = _lease(
+            db,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            lease_id=lease_id,
+        )
+        _recheck(db, settings, lease)
+        conversation = db.execute(
+            text(
+                "SELECT id, created_at, expires_at, revision FROM ai_conversations WHERE id = :id AND account_id = :owner AND deleted_at IS NULL AND expires_at > clock_timestamp()"
+            ),
+            {"id": conversation_id, "owner": lease.account_id},
+        ).one_or_none()
+        if conversation is None:
+            raise AuthorizationDenied
+        return {
+            "conversation_id": conversation.id,
+            "created_at": conversation.created_at,
+            "expires_at": conversation.expires_at,
+            "revision": conversation.revision,
         }
     except AuthorizationDenied:
         raise HTTPException(status_code=403, detail="authorization_denied") from None

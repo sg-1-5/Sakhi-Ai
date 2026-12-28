@@ -42,6 +42,17 @@ class ContractFixturesTest(unittest.TestCase):
                     ["no-store"],
                 )
         schemas = SPEC["components"]["schemas"]
+        conversation = paths["/internal/v1/platform/conversations/{conversation_id}"][
+            "get"
+        ]
+        self.assertEqual(
+            {
+                p["name"]
+                for p in conversation["parameters"]
+                if p["in"] == "header" and p["required"]
+            },
+            {"X-Request-ID", "X-Authorization-Lease-ID"},
+        )
         self.assertEqual(
             set(schemas["AuthorizationLeaseResolveRequest"]["required"]),
             {"request_id", "delegation_jti", "subject", "conversation_id"},

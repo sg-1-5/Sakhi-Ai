@@ -607,6 +607,7 @@ def test_private_ai_handlers_fail_closed_and_recheck_lease(
         "authorization:recheck": "b" * 32,
         "context:read": "c" * 32,
         "sources:validate": "d" * 32,
+        "chat:read": "e" * 32,
     }
     monkeypatch.setenv("SAKHI_PLATFORM_SERVICE_TOKENS_JSON", json.dumps(tokens))
     internal_app.dependency_overrides[get_db] = lambda: session
@@ -722,6 +723,344 @@ def test_private_ai_handlers_fail_closed_and_recheck_lease(
         asyncio.run(exercise())
     finally:
         internal_app.dependency_overrides.clear()
+
+
+def test_private_handlers_over_mutual_tls(
+    session: Session, migration_session: Session, tmp_path
+) -> None:
+    import ipaddress
+    import socket
+    import ssl
+    import subprocess
+    import sys
+    import time
+
+    import httpx
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    def issue(
+        common_name, issuer_cert=None, issuer_key=None, *, ca=False, server=False
+    ):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+        now = datetime.now(UTC)
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(issuer_cert.subject if issuer_cert else name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(
+                x509.BasicConstraints(ca=ca, path_length=None), critical=True
+            )
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                    (issuer_key or key).public_key()
+                ),
+                critical=False,
+            )
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=not ca,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=ca,
+                    crl_sign=ca,
+                    encipher_only=None,
+                    decipher_only=None,
+                ),
+                critical=True,
+            )
+        )
+        if not ca:
+            builder = builder.add_extension(
+                x509.ExtendedKeyUsage(
+                    [
+                        ExtendedKeyUsageOID.SERVER_AUTH
+                        if server
+                        else ExtendedKeyUsageOID.CLIENT_AUTH
+                    ]
+                ),
+                critical=False,
+            )
+        if server:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName(
+                    [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                ),
+                critical=False,
+            )
+        return key, builder.sign(issuer_key or key, hashes.SHA256())
+
+    def write_key(name, key, cert):
+        key_path, cert_path = tmp_path / f"{name}.key", tmp_path / f"{name}.pem"
+        key_path.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        return key_path, cert_path
+
+    ca_key, ca_cert = issue("synthetic test ca", ca=True)
+    server_key, server_cert = issue("synthetic server", ca_cert, ca_key, server=True)
+    client_key, client_cert = issue("synthetic client", ca_cert, ca_key)
+    rogue_ca_key, rogue_ca = issue("untrusted test ca", ca=True)
+    rogue_key, rogue_cert = issue("untrusted client", rogue_ca, rogue_ca_key)
+    _, ca_path = write_key("ca", ca_key, ca_cert)
+    server_key_path, server_cert_path = write_key("server", server_key, server_cert)
+    client_key_path, client_cert_path = write_key("client", client_key, client_cert)
+    rogue_key_path, rogue_cert_path = write_key("rogue", rogue_key, rogue_cert)
+
+    owner = new_account(f"mtls-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    browser = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session.add(browser)
+    for scope in ("ai_chat", "conversation_retention"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    from app.ai_authorization import recheck_authorization
+    from app.ai_conversations import create_conversation
+
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="s" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    vector = recheck_authorization(
+        session,
+        settings,
+        account_id=owner.id,
+        session_id=browser.id,
+        scopes=frozenset({"ai_chat", "conversation_retention"}),
+    )
+    conversation = create_conversation(
+        session, settings, account_id=owner.id, session_id=browser.id, consent=vector
+    )
+    owner_id, conversation_id, session_id = (
+        owner.id,
+        conversation["conversation_id"],
+        browser.id,
+    )
+    lease_id, request_id, jti = (uuid.uuid4() for _ in range(3))
+    consent = [
+        {"scope": scope, "revision": revision, "policy_version": version}
+        for scope, revision, version in vector
+    ]
+    session.execute(
+        text(
+            "INSERT INTO ai_authorization_leases (id, account_id, conversation_id, request_id, delegation_jti, session_id, consent_vector, expires_at) VALUES (:id, :owner, :conversation, :request, :jti, :session_id, CAST(:vector AS jsonb), :expiry)"
+        ),
+        {
+            "id": lease_id,
+            "owner": owner_id,
+            "conversation": conversation_id,
+            "request": request_id,
+            "jti": jti,
+            "session_id": session_id,
+            "vector": json.dumps(consent),
+            "expiry": datetime.now(UTC) + timedelta(minutes=3),
+        },
+    )
+    session.commit()
+    tokens = {
+        "authorization:lease": "a" * 32,
+        "authorization:recheck": "b" * 32,
+        "context:read": "c" * 32,
+        "sources:validate": "d" * 32,
+        "chat:read": "e" * 32,
+    }
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "DATABASE_URL": RUNTIME_URL,
+            "AUTH_SECRET_KEY": "s" * 32,
+            "ENVIRONMENT": "test",
+            "SYNTHETIC_AI_ENABLED": "true",
+            "SAKHI_PRIVATE_SERVER_CERT": str(server_cert_path),
+            "SAKHI_PRIVATE_SERVER_KEY": str(server_key_path),
+            "SAKHI_PRIVATE_CLIENT_CA": str(ca_path),
+            "SAKHI_PRIVATE_BIND_PORT": str(port),
+            "SAKHI_PLATFORM_SERVICE_TOKENS_JSON": json.dumps(tokens),
+        }
+    )
+    env.pop("SAKHI_DEMO_MODE", None)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "app.private_server"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    payload = {
+        "request_id": str(request_id),
+        "delegation_jti": str(jti),
+        "subject": str(owner_id),
+        "conversation_id": str(conversation_id),
+    }
+    url = f"https://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    break
+            except OSError:
+                if time.monotonic() >= deadline or process.poll() is not None:
+                    pytest.fail("private mTLS server did not start")
+                time.sleep(0.1)
+        for certpair in (None, (rogue_cert_path, rogue_key_path)):
+            context = ssl.create_default_context(cafile=str(ca_path))
+            if certpair:
+                context.load_cert_chain(str(certpair[0]), str(certpair[1]))
+            with (
+                httpx.Client(verify=context, timeout=3, trust_env=False) as client,
+                pytest.raises(httpx.TransportError),
+            ):
+                client.post(
+                    url + "/internal/v1/platform/authorization/leases/resolve",
+                    json=payload,
+                    headers={
+                        "Authorization": "Bearer " + tokens["authorization:lease"],
+                        "X-Client-Cert-Verified": "true",
+                    },
+                )
+        context = ssl.create_default_context(cafile=str(ca_path))
+        context.load_cert_chain(str(client_cert_path), str(client_key_path))
+        with httpx.Client(verify=context, timeout=5, trust_env=False) as client:
+
+            def post(path, scope, body):
+                return client.post(
+                    url + path,
+                    json=body,
+                    headers={"Authorization": "Bearer " + tokens[scope]},
+                )
+
+            resolved = post(
+                "/internal/v1/platform/authorization/leases/resolve",
+                "authorization:lease",
+                payload,
+            )
+            assert resolved.status_code == 200 and resolved.json()["lease_id"] == str(
+                lease_id
+            )
+            read_headers = {
+                "Authorization": "Bearer " + tokens["chat:read"],
+                "X-Request-ID": str(request_id),
+                "X-Authorization-Lease-ID": str(lease_id),
+            }
+            conversation_response = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers=read_headers,
+            )
+            assert (
+                conversation_response.status_code == 200
+                and conversation_response.json()["revision"] == 1
+            )
+            invalid_read = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers={**read_headers, "X-Authorization-Lease-ID": str(uuid.uuid4())},
+            )
+            assert invalid_read.status_code == 403
+            wrong_request = client.get(
+                url + f"/internal/v1/platform/conversations/{conversation_id}",
+                headers={**read_headers, "X-Request-ID": str(uuid.uuid4())},
+            )
+            assert wrong_request.status_code == 403
+            other_conversation = client.get(
+                url + f"/internal/v1/platform/conversations/{uuid.uuid4()}",
+                headers=read_headers,
+            )
+            assert other_conversation.status_code == 403
+            check = post(
+                "/internal/v1/platform/authorization/recheck",
+                "authorization:recheck",
+                {
+                    **payload,
+                    "lease_id": str(lease_id),
+                    "purpose": "ai_chat",
+                    "consent": consent,
+                },
+            )
+            assert check.status_code == 200 and check.json()["authorized"] is True
+            context_response = post(
+                "/internal/v1/platform/context",
+                "context:read",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "lease_id": str(lease_id),
+                },
+            )
+            assert (
+                context_response.status_code == 200
+                and context_response.json()["periods"] == []
+            )
+            citations = post(
+                "/internal/v1/platform/citations/validate",
+                "sources:validate",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "citations": [],
+                },
+            )
+            assert citations.status_code == 200 and citations.json()["eligible"] == []
+            wrong_scope = post(
+                "/internal/v1/platform/context",
+                "authorization:lease",
+                {
+                    "request_id": str(request_id),
+                    "conversation_id": str(conversation_id),
+                    "lease_id": str(lease_id),
+                },
+            )
+            assert (
+                wrong_scope.status_code == 403
+                and wrong_scope.headers["cache-control"] == "no-store"
+            )
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        migration_session.execute(
+            delete(ConsentEvent).where(ConsentEvent.account_id == owner_id)
+        )
+        migration_session.execute(delete(Account).where(Account.id == owner_id))
+        migration_session.commit()
 
 
 def test_required_fields_and_foreign_keys(session: Session) -> None:
