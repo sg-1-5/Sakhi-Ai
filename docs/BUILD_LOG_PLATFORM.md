@@ -857,3 +857,40 @@ Migration `20261224_06` now creates its replacement-product check `NOT VALID`: l
 Receipt creation now computes the keyed state fingerprint first, flushes the mutation, and executes a single PostgreSQL insert using `clock_timestamp()` materialized once for both the recorded timestamp and 604800-second expiry. Commit follows immediately, with the mutation and receipt in the same transaction. A delayed-flush regression verifies the recorded timestamp follows the delayed mutation flush; existing delayed-commit, exact expiry, rollback and concurrency regressions remain.
 
 Disposable restricted-role backend suite: **84 passed, 0 failed, 0 skipped**. The first run had **83 passed, 1 failed** due to recursion in the new test's flush hook; fixed the test and reran the full suite. Fresh upgrade, downgrade to revision 05 and reapplication passed.
+
+
+## Deployment preparation - 2026-12-28
+
+Prepared a separate synthetic tester Compose configuration and Linux runbook based on `origin/develop` `2e3ce2f`. Only Caddy publishes host ports; frontend, backend, PostgreSQL and mock AI use private networks. Caddy requires tester basic authentication and blocks public registration. The backend uses production Secure cookies and an explicit HTTPS origin; the frontend uses a production Next build with the backend rewrite fixed at build time. The AI service is isolated, and reminder/chat remain previews. This preparation does not authorize deployment or real health data.
+
+Using synthetic credentials, `docker compose ... config --quiet` passed; rendered configuration showed only proxy ports and internal app/data/AI networks. Caddy config validation passed with a generated synthetic hash (an initial intentionally invalid placeholder hash failed as expected). Production frontend image built and its rewrite was verified as `http://backend:8000`. An isolated no-public-port rehearsal applied migrations through `20261224_05` and PostgreSQL, backend, frontend and AI became healthy. Synthetic account registration succeeded; initial period seeding failed with 401 because Secure cookies were not sent over internal HTTP. After explicitly forwarding the container-local session cookie, login and three synthetic period writes succeeded. Linux shell syntax and `git diff --check` passed. The rehearsal containers and volumes were removed.
+
+Not verified: live HTTPS/ACME, public proxy access control and registration bypass resistance, complete clean-seed rerun, backup restoration, external proxy/APM log redaction and production security review. The application cannot enforce that tester-entered content is synthetic; this remains a deployment blocker. The observation hotfix is not in the develop base. No paid infrastructure or deployment was created.
+
+
+## Restricted synthetic demonstration mode - 2026-12-28
+
+Added backend demo-mode enforcement: only `demo@example.test` may authenticate; the session dependency also rejects other accounts; registration and all writes except sign-in and sign-out return sanitized 403 before request-body parsing. Demo mode requires the dedicated `sakhi_synthetic_demo` database and is disabled by default for normal development. A one-off command provisions one fixed synthetic account, three fixed periods and one fixed symptom only into an empty account table. The production dashboard hides editing and preview chat controls and displays a synthetic-only notice; the proxy blocks registration, chat and notification pages. No AI-owned code or shared contract changed.
+
+Backend Ruff and **7 focused tests passed**; pip check passed. The production frontend built and the isolated PostgreSQL, backend, frontend, AI and Caddy containers became healthy. Through an HTTPS proxy bound to loopback with a local test certificate, unauthenticated access returned **401**, authenticated page **200** with notice, public registration **403**, foreign account login **401**, demo login **200**, fixed history contained **3** periods, and period/symptom/bleeding/chat writes and the chat page returned **403**. A PostgreSQL custom-format backup restored into a separate disposable database; restored counts were **1 account, 3 periods, 1 symptom**. This validates the dump/restore approach, not offsite encryption or production restoration. Existing demo resources were not deliberately touched. Live public TLS, external telemetry, authorization credential operations and independent security review remain deployment gates.
+
+Shared contract tests passed **5/5**. Unauthenticated cycle history returned 401 and authenticated logout returned 204 through the local proxy. The existing demo configuration was not changed.
+
+
+## PR #35 restore workflow correction - 2026-12-28
+
+Added `deployment/restore.sh` and documented a separate-project restore workflow. The script validates a trusted custom-format dump, creates only a new explicitly named `_restore` database, refuses the ordinary deployment project and existing targets, and runs `pg_restore --exit-on-error --no-owner` without dropping databases. Operators must verify grants, ownership, migration access and data before any cutover; failure can leave a partial new database.
+
+In disposable Compose project `sakhi_restore_review`, the script restored a synthetic fixture and a migrated Sakhi schema to separate new databases; the full restore contained Alembic revision `20261224_05` and the synthetic row. Repeating the first restore returned exit 1 because the target already existed; source and restored rows both remained intact. Initial script execution found and fixed a shell quote error. The first migration attempt failed because the test-only table was owned by the admin rather than migration role; after correcting that temporary table's owner, migration and full-schema restore passed. Git Bash syntax and `git diff --check` passed. Existing development and demo databases were not used. No production cutover, encryption verification or application-level restored-database acceptance was performed.
+
+
+## Deployment branch develop integration - 2026-12-28
+
+Integrated `origin/develop` `2b94155` locally, retaining the PR #33 ADR-011 and PR #34 observation history together with all deployment, restricted-demo and restore entries. Updated the deployment runbook to reflect that the observation hotfix is now merged. Shared contract tests passed **5/5**, demo-mode backend tests **7/7**, backend and contract Ruff passed, and Git whitespace checks passed. PostgreSQL integration and full-stack deployment rehearsal were not repeated for this documentation conflict resolution.
+
+
+## PR #35 backend CI reproduction - 2026-12-28
+
+After merging develop, the GitHub summary reported failing backend and backend-database jobs; individual hosted logs were not available in this environment. Reproduced a likely common cause locally: with `DATABASE_URL` absent, demo middleware loaded full settings on every request and the health and validation tests returned 503 (2 failed, 7 passed in the focused reproduction). The middleware now parses the demo switch independently, validates full settings when demo mode is enabled, and returns sanitized 503 on an invalid switch or invalid enabled-demo configuration.
+
+With the CI-style environment and no global DATABASE_URL, `python -m pytest -q -p no:cacheprovider --tb=short` passed **43 tests, 0 failed, 50 skipped** (PostgreSQL tests intentionally not configured). A disposable restricted-role PostgreSQL run of `tests/test_database.py` with no global DATABASE_URL passed **50 tests, 0 failed, 0 skipped**. Shared contracts passed **5/5**; backend and contract Ruff and Git whitespace passed. No hosted CI result has been verified for these uncommitted changes.

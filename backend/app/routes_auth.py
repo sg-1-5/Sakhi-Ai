@@ -140,6 +140,8 @@ def login(
     db: Session = Depends(get_db),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> SessionResponse:
+    if settings.sakhi_demo_mode and credentials.email != "demo@example.test":
+        raise HTTPException(status_code=401, detail="authentication_failed")
     reject_untrusted_origin(request, settings)
     enforce_auth_rate_limit(request, "login", settings)
     account_data = db.execute(
