@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.ai_delegation import DelegationSigner
+from app.config import Settings
 
 
 @pytest.fixture(scope="module")
@@ -123,3 +124,26 @@ def test_signer_rejects_mismatched_or_duplicate_conversation(signing_key):
                 body=body,
                 idempotency_key="synthetic-test-key",
             )
+
+
+def test_synthetic_ai_configuration_is_restricted_to_test_databases():
+    from pydantic import ValidationError
+
+    base = {"auth_secret_key": "s" * 32, "synthetic_ai_enabled": True}
+    with pytest.raises(ValidationError):
+        Settings(database_url="postgresql://u:p@localhost/real_data", **base)
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql://u:p@localhost/sakhi_test",
+            environment="production",
+            **base,
+        )
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql://u:p@localhost/sakhi_test",
+            sakhi_demo_mode=True,
+            **base,
+        )
+    assert Settings(
+        database_url="postgresql://u:p@localhost/sakhi_test", **base
+    ).synthetic_ai_enabled

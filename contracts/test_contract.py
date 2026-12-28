@@ -207,6 +207,19 @@ class ContractFixturesTest(unittest.TestCase):
         self.assertIn(
             "conversation_retention", schemas["IntegrationConsentScope"]["enum"]
         )
+        synthetic_scopes = {
+            "ai_chat",
+            "conversation_retention",
+            "cycle_history_ai",
+            "observation_ai",
+        }
+        for schema in ("Consent", "ConsentChange"):
+            self.assertTrue(
+                synthetic_scopes <= set(schemas[schema]["properties"]["scope"]["enum"])
+            )
+        self.assertIn(
+            "joint review", SPEC["paths"]["/api/v1/consents"]["put"]["description"]
+        )
         self.assertEqual(schemas["ConsentRevisionVector"]["maxItems"], 7)
         self.assertEqual(schemas["ConsentRevisionVector"]["x-unique-key"], "scope")
         self.assertEqual(len(proposal["consent_revision_vector"]), 7)

@@ -111,6 +111,13 @@
         "policy_version": "v1",
         "updated_at": "2030-03-09T09:00:00Z",
         "revision": 1
+      },
+      {
+        "scope": "ai_chat",
+        "granted": false,
+        "policy_version": "v1",
+        "updated_at": "2030-03-09T09:00:00Z",
+        "revision": 1
       }
     ],
     "auth": "synthetic auth context"

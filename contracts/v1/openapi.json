@@ -397,7 +397,7 @@
       },
       "put": {
         "operationId": "setConsent",
-        "description": "Upsert one scope. Require current policy version. Revocation denies future use immediately on the authorization path and schedules purge or cancellation.",
+        "description": "Upsert one scope. Require current policy version. Proposed synthetic integration: the four AI-specific purposes may be granted only in an explicitly enabled isolated synthetic environment; withdrawal remains available when disabled. This contract change requires joint review before merge. Revocation must deny future use immediately and schedule purge or cancellation; synthetic AI runtime and purge execution are not yet active.",
         "x-owner": "platform",
         "security": [
           {
@@ -4696,7 +4696,11 @@
             "enum": [
               "semantic_memory",
               "reminders",
-              "history_retention"
+              "history_retention",
+              "ai_chat",
+              "conversation_retention",
+              "cycle_history_ai",
+              "observation_ai"
             ]
           },
           "granted": {
@@ -4728,7 +4732,11 @@
             "enum": [
               "semantic_memory",
               "reminders",
-              "history_retention"
+              "history_retention",
+              "ai_chat",
+              "conversation_retention",
+              "cycle_history_ai",
+              "observation_ai"
             ]
           },
           "granted": {

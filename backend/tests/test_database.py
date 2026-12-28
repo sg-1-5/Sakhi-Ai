@@ -259,6 +259,228 @@ def test_model_creation_and_account_scoped_records(session: Session) -> None:
     assert stored.periods[0].account_id == account.id
 
 
+def test_synthetic_ai_storage_owner_and_receipt_boundaries(session: Session) -> None:
+    owner = new_account(f"synthetic-storage-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"synthetic-storage-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    conversation = uuid.uuid4()
+    session.execute(
+        text(
+            "INSERT INTO ai_conversations (id,account_id,created_at,expires_at) VALUES (:id,:owner,now(),now()+interval '30 days')"
+        ),
+        {"id": conversation, "owner": owner.id},
+    )
+    session.execute(
+        text(
+            "INSERT INTO ai_messages (id,account_id,conversation_id,sequence,role,content) VALUES (:id,:owner,:conversation,1,'user','synthetic message')"
+        ),
+        {"id": uuid.uuid4(), "owner": owner.id, "conversation": conversation},
+    )
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(
+            text(
+                "INSERT INTO ai_messages (id,account_id,conversation_id,sequence,role,content) VALUES (:id,:owner,:conversation,2,'user','synthetic message')"
+            ),
+            {"id": uuid.uuid4(), "owner": other.id, "conversation": conversation},
+        )
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(
+            text(
+                "INSERT INTO ai_memories (id,account_id,conversation_id,content,provenance,confirmation_id,confirmed_at,expires_at) VALUES (:id,:owner,:conversation,'synthetic','direct_user',:confirmation,now(),now()+interval '91 days')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "owner": owner.id,
+                "conversation": conversation,
+                "confirmation": uuid.uuid4(),
+            },
+        )
+    assert not session.scalar(
+        text("SELECT has_table_privilege(current_user, 'ai_turn_receipts', 'UPDATE')")
+    )
+    assert not session.scalar(
+        text("SELECT has_table_privilege(current_user, 'ai_turn_receipts', 'TRUNCATE')")
+    )
+    session.rollback()
+
+
+def test_synthetic_context_limits_ownership_and_missing_values(
+    session: Session,
+) -> None:
+    from app.ai_context import assemble_context
+
+    owner = new_account(f"synthetic-context-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"synthetic-context-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    for index in range(14):
+        start = date(2020, 1, 1) + timedelta(days=28 * index)
+        session.add(
+            Period(
+                account_id=owner.id,
+                start_date=start,
+                end_date=None if index == 13 else start + timedelta(days=4),
+                timezone="UTC",
+            )
+        )
+    for index in range(32):
+        session.add(
+            SymptomObservation(
+                account_id=owner.id,
+                date=date(2021, 1, 1) + timedelta(days=index),
+                timezone="UTC",
+                kind="pain",
+                severity=0 if index == 31 else None,
+            )
+        )
+    session.add(
+        BleedingObservation(
+            account_id=owner.id,
+            date=date(2021, 3, 1),
+            timezone="UTC",
+            flow="unknown",
+            overflow=False,
+            leakage_count=0,
+            window_start=datetime(2021, 3, 1, tzinfo=UTC),
+            observation_minutes=60,
+            window_complete=True,
+        )
+    )
+    session.add(
+        SymptomObservation(
+            account_id=other.id,
+            date=date(2021, 3, 1),
+            timezone="UTC",
+            kind="mood",
+            severity=9,
+        )
+    )
+    session.flush()
+    context, dependencies = assemble_context(
+        session,
+        owner.id,
+        include_cycles=True,
+        include_observations=True,
+        as_of_utc=datetime(2022, 1, 1, tzinfo=UTC),
+    )
+    assert len(context["periods"]) == 12 and len(context["symptoms"]) == 30
+    assert context["periods"][-1]["end_date"] is None
+    assert context["periods"] == sorted(
+        context["periods"], key=lambda item: item["start_date"]
+    )
+    assert context["symptoms"][0]["severity"] == 0
+    assert "severity" not in context["symptoms"][1]
+    assert (
+        context["bleeding"][0]["overflow"] is False
+        and context["bleeding"][0]["leakage_count"] == 0
+    )
+    assert context["bleeding"][0]["flow"] == "unknown"
+    assert all(item["kind"] != "mood" for item in context["symptoms"])
+    assert len(dependencies) == 43
+    assert all(
+        "id" not in item and "period_id" not in item
+        for group in ("periods", "symptoms", "bleeding")
+        for item in context[group]
+    )
+    empty, dependencies = assemble_context(
+        session,
+        owner.id,
+        include_cycles=False,
+        include_observations=False,
+        as_of_utc=datetime(2022, 1, 1, tzinfo=UTC),
+    )
+    assert (
+        not dependencies
+        and not empty["periods"]
+        and not empty["symptoms"]
+        and not empty["bleeding"]
+    )
+    session.rollback()
+
+
+def test_synthetic_authorization_rechecks_consent_and_dependencies(
+    session: Session,
+) -> None:
+    from app.ai_authorization import AuthorizationDenied, recheck_authorization
+
+    owner = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
+    other = new_account(f"authorization-{uuid.uuid4().hex}@example.test")
+    session.add_all([owner, other])
+    session.flush()
+    browser_session = DbSession(
+        account_id=owner.id,
+        token_hash=uuid.uuid4().hex,
+        csrf_token_hash=uuid.uuid4().hex,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    period = Period(account_id=owner.id, start_date=date(2020, 1, 1), timezone="UTC")
+    session.add_all([browser_session, period])
+    for scope in ("ai_chat", "conversation_retention", "cycle_history_ai"):
+        session.add(
+            ConsentEvent(
+                account_id=owner.id,
+                scope=scope,
+                granted=True,
+                policy_version="v1",
+                revision=1,
+            )
+        )
+    session.flush()
+    settings = Settings(
+        database_url=RUNTIME_URL,
+        auth_secret_key="x" * 32,
+        environment="test",
+        synthetic_ai_enabled=True,
+    )
+    kwargs = {
+        "account_id": owner.id,
+        "session_id": browser_session.id,
+        "scopes": frozenset({"ai_chat", "conversation_retention", "cycle_history_ai"}),
+    }
+    vector = recheck_authorization(session, settings, **kwargs)
+    recheck_authorization(
+        session,
+        settings,
+        **kwargs,
+        expected_consent=vector,
+        dependencies=(("period", period.id, period.revision),),
+    )
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **{**kwargs, "account_id": other.id})
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(
+            session,
+            settings,
+            **kwargs,
+            dependencies=(("period", period.id, period.revision + 1),),
+        )
+    browser_session.revoked_at = datetime.now(UTC)
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs)
+    browser_session.revoked_at = None
+    browser_session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs)
+    browser_session.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    session.flush()
+    session.add(
+        ConsentEvent(
+            account_id=owner.id,
+            scope="cycle_history_ai",
+            granted=False,
+            policy_version="v1",
+            revision=2,
+        )
+    )
+    session.flush()
+    with pytest.raises(AuthorizationDenied):
+        recheck_authorization(session, settings, **kwargs, expected_consent=vector)
+    session.rollback()
+
+
 def test_required_fields_and_foreign_keys(session: Session) -> None:
     session.add(Account(email=None, password_hash="synthetic"))  # type: ignore[arg-type]
     with pytest.raises(IntegrityError):
@@ -808,6 +1030,89 @@ def test_expired_and_cross_session_csrf_tokens_do_not_authorize(
     assert first_login.status_code == 200
     assert cross_session.status_code == 403
     assert expired.status_code == 401
+
+
+def test_synthetic_ai_consent_requires_explicit_enablement_and_allows_withdrawal(
+    session: Session, migration_session: Session
+) -> None:
+    unique = uuid.uuid4().hex
+    email = f"synthetic-ai-{unique}@example.test"
+    disabled = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    enabled = Settings(
+        database_url=RUNTIME_URL, auth_secret_key="s" * 32, synthetic_ai_enabled=True
+    )
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    def request_db():
+        with factory() as request_session:
+            yield request_session
+
+    async def exercise():
+        app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_settings] = lambda: disabled
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                credentials = {"email": email, "password": "synthetic-password-2030"}
+                origin = {"Origin": "http://127.0.0.1:3000"}
+                registered = await client.post(
+                    "/api/v1/auth/register",
+                    headers={
+                        **origin,
+                        "Idempotency-Key": f"synthetic-register-{unique}",
+                    },
+                    json=credentials,
+                )
+                assert registered.status_code == 201
+                login = await client.post(
+                    "/api/v1/auth/login", headers=origin, json=credentials
+                )
+                headers = {**origin, "X-CSRF-Token": login.json()["csrf_token"]}
+                grant = {"scope": "ai_chat", "granted": True, "policy_version": "v1"}
+                denied = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"disabled-{unique}"},
+                    json=grant,
+                )
+                app.dependency_overrides[get_settings] = lambda: enabled
+                accepted = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"enabled-{unique}"},
+                    json=grant,
+                )
+                replay = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"enabled-{unique}"},
+                    json=grant,
+                )
+                app.dependency_overrides[get_settings] = lambda: disabled
+                withdrawal = await client.put(
+                    "/api/v1/consents",
+                    headers={**headers, "Idempotency-Key": f"withdraw-{unique}"},
+                    json={**grant, "granted": False},
+                )
+                return registered.json()["id"], denied, accepted, replay, withdrawal
+        finally:
+            app.dependency_overrides.clear()
+
+    account_id, denied, accepted, replay, withdrawal = asyncio.run(exercise())
+    try:
+        assert denied.status_code == 403
+        assert (
+            accepted.status_code == replay.status_code == withdrawal.status_code == 200
+        )
+        assert accepted.json() == replay.json()
+        assert withdrawal.json()["revision"] == accepted.json()["revision"] + 1
+        assert withdrawal.json()["granted"] is False
+        assert not has_affirmative_consent(
+            session, UUID(account_id), "ai_chat", synthetic_ai_enabled=True
+        )
+    finally:
+        migration_session.execute(
+            delete(ConsentEvent).where(ConsentEvent.account_id == UUID(account_id))
+        )
+        migration_session.commit()
 
 
 def test_consent_effective_state_replay_and_history(session: Session) -> None:
