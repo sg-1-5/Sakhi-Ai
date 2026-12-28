@@ -1332,7 +1332,7 @@ def test_expired_observation_receipts_can_be_pruned_with_runtime_role(
                 response_status=201,
                 resource_id=uuid.uuid4(),
                 resource_revision=1,
-                committed_at=committed,
+                recorded_at=committed,
                 expires_at=committed + timedelta(days=7),
             )
         )
@@ -1575,6 +1575,160 @@ def test_observation_owner_auth_and_strict_inputs(session: Session) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("product", "count", "valid"),
+    [
+        (None, 1, False),
+        ("other", 1, False),
+        ("mixed", 1, False),
+        ("pad", 0, True),
+        ("cup", 2, True),
+        (None, None, True),
+    ],
+)
+def test_observation_product_count_database_constraint(
+    session: Session, product: str | None, count: int | None, valid: bool
+) -> None:
+    owner = new_account(f"product-constraint-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    session.add(
+        BleedingObservation(
+            account_id=owner.id,
+            date=date(2020, 1, 1),
+            timezone="UTC",
+            flow="light",
+            product_type=product,
+            product_change_count=count,
+            window_start=datetime(2020, 1, 1, tzinfo=UTC),
+            observation_minutes=60,
+            window_complete=True,
+        )
+    )
+    if valid:
+        session.flush()
+    else:
+        with pytest.raises(IntegrityError):
+            session.flush()
+    session.rollback()
+
+
+def test_observation_receipt_timestamp_precedes_delayed_commit(
+    session: Session,
+) -> None:
+    from app.observation_service import _store_receipt
+
+    owner = new_account(f"receipt-delay-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    record = SymptomObservation(
+        account_id=owner.id, date=date(2020, 1, 1), timezone="UTC", kind="pain"
+    )
+    session.add(record)
+    session.flush()
+    settings = Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32)
+    _store_receipt(
+        session,
+        owner.id,
+        "observations.symptoms.create",
+        "synthetic-delay-key",
+        "a" * 64,
+        201,
+        record,
+        settings,
+    )
+    session.flush()
+    receipt = session.scalar(
+        select(ObservationReceipt).where(ObservationReceipt.account_id == owner.id)
+    )
+    session.execute(text("SELECT pg_sleep(1)"))
+    before_commit = session.scalar(text("SELECT clock_timestamp()"))
+    session.commit()
+    assert (before_commit - receipt.recorded_at).total_seconds() >= 0.9
+    assert receipt.expires_at == receipt.recorded_at + timedelta(seconds=604800)
+
+
+def test_observation_receipt_and_mutation_rollback_together(session: Session) -> None:
+    from app.observation_service import _store_receipt
+
+    owner = new_account(f"receipt-rollback-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.commit()
+    record = SymptomObservation(
+        account_id=owner.id, date=date(2020, 1, 1), timezone="UTC", kind="pain"
+    )
+    session.add(record)
+    session.flush()
+    record_id = record.id
+    _store_receipt(
+        session,
+        owner.id,
+        "observations.symptoms.create",
+        "synthetic-rollback-key",
+        "a" * 64,
+        201,
+        record,
+        Settings(database_url=RUNTIME_URL, auth_secret_key="s" * 32),
+    )
+    session.flush()
+    session.rollback()
+    assert session.get(SymptomObservation, record_id) is None
+    assert (
+        session.scalar(
+            select(ObservationReceipt.id).where(
+                ObservationReceipt.account_id == owner.id
+            )
+        )
+        is None
+    )
+
+
+def test_observation_receipt_expiry_boundary(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import observation_service
+
+    now = datetime(2020, 1, 1, tzinfo=UTC)
+    owner = new_account(f"receipt-boundary-{uuid.uuid4().hex}@example.test")
+    session.add(owner)
+    session.flush()
+    receipt = ObservationReceipt(
+        account_id=owner.id,
+        operation="boundary",
+        idempotency_key="synthetic-boundary-key",
+        request_fingerprint="a" * 64,
+        response_status=204,
+        resource_id=uuid.uuid4(),
+        recorded_at=now,
+        expires_at=now + timedelta(seconds=604800),
+    )
+    session.add(receipt)
+    session.flush()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    Clock.current = now
+    monkeypatch.setattr(observation_service, "datetime", Clock)
+    Clock.current = receipt.expires_at - timedelta(microseconds=1)
+    assert (
+        observation_service._receipt(
+            session, owner.id, "boundary", receipt.idempotency_key
+        )
+        is receipt
+    )
+    Clock.current = receipt.expires_at
+    assert (
+        observation_service._receipt(
+            session, owner.id, "boundary", receipt.idempotency_key
+        )
+        is None
+    )
+    session.rollback()
+
+
 def test_observation_constraints_owner_link_and_period_unlink(session: Session) -> None:
     owner = new_account("obs-owner@example.test")
     other = new_account("obs-other@example.test")
@@ -1667,7 +1821,7 @@ def test_observation_receipt_privileges_and_ttl(session: Session) -> None:
         response_status=201,
         resource_id=uuid.uuid4(),
         resource_revision=1,
-        committed_at=committed,
+        recorded_at=committed,
         expires_at=committed + timedelta(seconds=604800),
     )
     session.add(receipt)
@@ -1681,7 +1835,7 @@ def test_observation_receipt_privileges_and_ttl(session: Session) -> None:
             request_fingerprint="c" * 64,
             response_status=201,
             resource_id=uuid.uuid4(),
-            committed_at=committed,
+            recorded_at=committed,
             expires_at=committed + timedelta(seconds=604800),
         )
     )
@@ -2049,7 +2203,7 @@ def test_observation_receipt_expiry_allows_new_attempt(
                     update(ObservationReceipt)
                     .where(ObservationReceipt.account_id == account.id)
                     .values(
-                        committed_at=expired_at - timedelta(seconds=604800),
+                        recorded_at=expired_at - timedelta(seconds=604800),
                         expires_at=expired_at,
                     )
                 )

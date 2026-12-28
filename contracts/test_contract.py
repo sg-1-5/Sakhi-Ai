@@ -25,7 +25,8 @@ class ContractFixturesTest(unittest.TestCase):
 
     def test_each_operation_has_a_schema_valid_fixture(self):
         self.assertEqual(
-            set(OPERATIONS), set(MOCKS) - {"_errors", "_observation_errors", "_integration"}
+            set(OPERATIONS),
+            set(MOCKS) - {"_errors", "_observation_errors", "_integration"},
         )
         for name, operation in OPERATIONS.items():
             with self.subTest(operation=name):
@@ -178,7 +179,9 @@ class ContractFixturesTest(unittest.TestCase):
             "pending joint approval; ADR-010 seven-day observation receipt lifetime does not apply",
         )
         self.assertEqual(
-            SPEC["x-proposed-interface-signatures"]["conversation_turn_commit"]["owner"],
+            SPEC["x-proposed-interface-signatures"]["conversation_turn_commit"][
+                "owner"
+            ],
             "platform",
         )
         self.assertEqual(
@@ -215,8 +218,8 @@ class ContractFixturesTest(unittest.TestCase):
             30,
         )
         for path, methods in SPEC["paths"].items():
-            if path.startswith("/internal/v1/chat/conversations") or path.startswith(
-                "/internal/v1/memories"
+            if path.startswith(
+                ("/internal/v1/chat/conversations", "/internal/v1/memories")
             ):
                 for operation in methods.values():
                     self.assertEqual(
@@ -379,6 +382,13 @@ class ContractFixturesTest(unittest.TestCase):
                         operation["description"],
                     )
                     self.assertIn("After receipt expiry", operation["description"])
+                    self.assertIn(
+                        "immediately before the atomic transaction commits",
+                        operation["description"],
+                    )
+                    self.assertIn(
+                        "commit latency can shorten", operation["description"]
+                    )
                 self.assertIn(
                     "If-Match", {p["name"] for p in detail["delete"]["parameters"]}
                 )

@@ -228,23 +228,22 @@ def _store_receipt(
     record: Observation,
     settings: Settings,
 ) -> None:
-    committed_at = datetime.now(UTC)
+    current_state = (
+        state_fingerprint(observation_body(record), settings) if status != 204 else None
+    )
+    recorded_at = datetime.now(UTC)
     session.add(
         ObservationReceipt(
             account_id=account_id,
             operation=operation,
             idempotency_key=key,
             request_fingerprint=fingerprint,
-            state_fingerprint=(
-                state_fingerprint(observation_body(record), settings)
-                if status != 204
-                else None
-            ),
+            state_fingerprint=current_state,
             response_status=status,
             resource_id=record.id,
             resource_revision=record.revision if status != 204 else None,
-            committed_at=committed_at,
-            expires_at=committed_at + timedelta(seconds=_RECEIPT_SECONDS),
+            recorded_at=recorded_at,
+            expires_at=recorded_at + timedelta(seconds=_RECEIPT_SECONDS),
         )
     )
 
@@ -295,6 +294,7 @@ def mutate_observation(
         _store_receipt(
             session, account_id, operation, key, fingerprint, status, record, settings
         )
+        session.flush()
         session.commit()
         return status, body
     except IntegrityError:

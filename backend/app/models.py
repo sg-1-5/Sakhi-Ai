@@ -295,7 +295,7 @@ class BleedingObservation(Timestamped, Base):
             name="ck_bleeding_complete_measures",
         ),
         CheckConstraint(
-            "product_change_count IS NULL OR product_type IN ('pad', 'tampon', 'cup', 'disc')",
+            "product_change_count IS NULL OR (product_type IS NOT NULL AND product_type IN ('pad', 'tampon', 'cup', 'disc'))",
             name="ck_bleeding_named_product_count",
         ),
         CheckConstraint("revision >= 1", name="ck_bleeding_revision"),
@@ -322,7 +322,7 @@ class ObservationReceipt(Base):
     response_status: Mapped[int] = mapped_column(Integer, nullable=False)
     resource_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     resource_revision: Mapped[int | None] = mapped_column(Integer)
-    committed_at: Mapped[datetime] = mapped_column(
+    recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
     expires_at: Mapped[datetime] = mapped_column(
@@ -340,7 +340,7 @@ class ObservationReceipt(Base):
             "response_status IN (200, 201, 204)", name="ck_observation_receipt_status"
         ),
         CheckConstraint(
-            "expires_at = committed_at + interval '604800 seconds'",
+            "expires_at = recorded_at + interval '604800 seconds'",
             name="ck_observation_receipt_ttl",
         ),
         Index("ix_observation_receipt_expiry", "expires_at"),
