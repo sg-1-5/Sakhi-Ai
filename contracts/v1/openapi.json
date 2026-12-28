@@ -4460,6 +4460,279 @@
           }
         ]
       }
+    },
+    "/internal/v1/platform/authorization/leases/resolve": {
+      "post": {
+        "operationId": "platformLeaseResolve",
+        "description": "Jointly approved synthetic integration interface; runtime remains inactive until secure service integration is verified.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "authorization:lease"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationLeaseResolveReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationLeaseResolveRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/conversations/{conversation_id}": {
+      "get": {
+        "operationId": "platformConversationRead",
+        "description": "Jointly approved synthetic integration interface; runtime remains inactive until secure service integration is verified.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/internal/v1/platform/context": {
+      "post": {
+        "operationId": "platformContextRead",
+        "description": "Jointly approved synthetic integration interface; runtime remains inactive until secure service integration is verified.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "context:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateContextEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizedContextRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/citations/validate": {
+      "post": {
+        "operationId": "platformCitationValidate",
+        "description": "Jointly approved synthetic integration interface; runtime remains inactive until secure service integration is verified.",
+        "x-owner": "platform",
+        "security": [
+          {
+            "serviceToken": [
+              "sources:validate"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitationEligibilityReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CitationEligibilityRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8401,6 +8674,178 @@
         },
         "description": "Ratified synthetic-MVP inference budget. These token maxima are independent of the 32768-byte HTTP request cap.",
         "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "AuthorizationLeaseResolveRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "delegation_jti",
+          "subject",
+          "conversation_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AuthorizationLeaseResolveReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "request_id",
+          "delegation_jti",
+          "subject",
+          "conversation_id",
+          "expires_at"
+        ],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AuthorizedContextRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "conversation_id",
+          "lease_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CitationEligibilityCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "source_version",
+          "locator",
+          "content_sha256"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "source_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "content_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "CitationEligibilityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "conversation_id",
+          "citations"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "citations": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/CitationEligibilityCandidate"
+            }
+          }
+        }
+      },
+      "CitationEligibilityReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "conversation_id",
+          "eligible"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eligible": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/CitationEligibilityCandidate"
+            }
+          }
+        }
       }
     },
     "responses": {
