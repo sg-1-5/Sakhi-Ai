@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CalendarAnalytics from "./calendar-analytics";
+import Observations from "./observations";
 import {
   ApiError, type CyclePage, type Period, type Session,
   correctPeriod, currentSession, cycleHistory, deletePeriod,
@@ -231,7 +232,7 @@ export default function Dashboard() {
     <aside className="sidebar" aria-label="Dashboard navigation">
       <Link href="/dashboard" className="sidebar-brand"><span className="brand-mark">✦</span><span>Sakhi <strong>AI</strong></span></Link>
       <p className="sidebar-caption">YOUR SPACE</p>
-      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a><a href="#calendar"><span aria-hidden="true">▦</span> Calendar &amp; stats</a><Link href="/notifications"><span aria-hidden="true">◉</span> Reminders demo</Link><Link href="/chat"><span aria-hidden="true">✦</span> Chat demo</Link></nav>
+      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a><a href="#calendar"><span aria-hidden="true">▦</span> Calendar &amp; stats</a><a href="#observations">Observations</a><Link href="/notifications"><span aria-hidden="true">◉</span> Reminders demo</Link><Link href="/chat"><span aria-hidden="true">✦</span> Chat demo</Link></nav>
       <div className="sidebar-bottom"><p>Your records are for your own reference. No medical conclusions are made here.</p><button type="button" className="text-button" onClick={signOut} disabled={busy}>Sign out <span aria-hidden="true">↗</span></button></div>
     </aside>
     <main className="dashboard-main" id="overview">
@@ -247,7 +248,7 @@ export default function Dashboard() {
           {!loadingPage && page && page.items.length > 0 && <ol className="period-list">{page.items.map(period => <li key={period.id} className="period-item"><div className="period-rail"><span /></div><div className="period-body"><div className="period-row"><div><h3>{readableDate(period.start_date)}</h3><p>{period.end_date ? `Ended ${readableDate(period.end_date)}` : "Ongoing · end date not recorded"}</p></div><span className={`status-pill ${period.end_date ? "complete" : "ongoing"}`}>{period.end_date ? "Completed" : "Ongoing"}</span></div><div className="period-actions">{!period.end_date && <button type="button" onClick={() => edit(period, "end")}>Add end date</button>}<button type="button" onClick={() => edit(period, "correct")}>Correct</button><button type="button" className="danger-link" onClick={() => void remove(period)}>Delete</button></div>{editor?.period.id === period.id && <form className="edit-form" onSubmit={saveEdit}><h4>{editor.mode === "end" ? "Complete this period" : "Correct this record"}</h4>{editor.mode === "correct" && <><label htmlFor="edit-start">Start date</label><input id="edit-start" type="date" required value={editStart} onChange={event => setEditStart(event.target.value)} /></>}<label htmlFor="edit-end">End date {editor.mode === "correct" ? "(leave blank if ongoing)" : ""}</label><input id="edit-end" type="date" required={editor.mode === "end"} min={editor.mode === "end" ? period.start_date : undefined} value={editEnd} onChange={event => setEditEnd(event.target.value)} />{editor.mode === "correct" && <><label htmlFor="edit-timezone">Time zone</label><input id="edit-timezone" required value={editTimezone} maxLength={64} onChange={event => setEditTimezone(event.target.value)} /></>}<div className="edit-buttons"><button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button><button type="button" className="button button-outline" onClick={() => setEditor(null)}>Cancel</button></div></form>}</div></li>)}</ol>}
           <div className="pagination"><button className="button button-outline" type="button" onClick={previousPage} disabled={loadingPage || pageNumber === 0}>← Previous</button><span>Page {pageNumber + 1}</span><button className="button button-outline" type="button" onClick={nextPage} disabled={loadingPage || !page?.next_cursor}>Next →</button></div><p className="history-note">Your history can change between pages when records are edited or deleted.</p>
         </div>
-      </section><CalendarAnalytics refreshKey={historyVersion} onUnauthorized={clearSession} /><footer className="dashboard-footer">Sakhi AI · A private record of what you choose to share · Educational prototype</footer>
+      </section><CalendarAnalytics refreshKey={historyVersion} onUnauthorized={clearSession} /><Observations key={session.user.id} session={session} periods={page?.items ?? []} onUnauthorized={clearSession} /><footer className="dashboard-footer">Sakhi AI · A private record of what you choose to share · Educational prototype</footer>
     </main>
   </div>;
 }

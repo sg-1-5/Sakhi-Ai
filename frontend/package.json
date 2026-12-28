@@ -16,6 +16,7 @@
     "test:calendar-e2e": "node tests/calendar.e2e.mjs",
     "test:expiry-e2e": "node tests/session-expiry.e2e.mjs",
     "test:demo-e2e": "node tests/demo.e2e.mjs",
+    "test:observations-e2e": "node tests/observations.e2e.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -956,7 +956,7 @@
     "/api/v1/symptoms": {
       "post": {
         "operationId": "logSymptom",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Subjective severity zero differs from missing. Symptom notes are deferred pending retention and receipt review.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Subjective severity zero differs from missing. Free-text notes are excluded. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay. A repeated create after expiry may create another observation.",
         "x-owner": "platform",
         "security": [
           {
@@ -1003,6 +1003,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -1027,7 +1030,8 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "get": {
         "operationId": "listSymptomObservations",
@@ -1105,7 +1109,7 @@
           {
             "name": "from_date",
             "in": "query",
-            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "description": "Inclusive lower bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1116,7 +1120,7 @@
           {
             "name": "through_date",
             "in": "query",
-            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "description": "Inclusive upper bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1130,7 +1134,7 @@
     "/api/v1/bleeding": {
       "post": {
         "operationId": "logBleeding",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. At least one bleeding measure is required; count observations require a complete anchored window. Symptom notes are deferred pending retention and receipt review.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. At least one bleeding measure is required; overflow and count observations require window_start, observation_minutes and window_complete=true. Free-text notes are excluded. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay. A repeated create after expiry may create another observation.",
         "x-owner": "platform",
         "security": [
           {
@@ -1177,6 +1181,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -1201,7 +1208,8 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "get": {
         "operationId": "listBleedingObservations",
@@ -1279,7 +1287,7 @@
           {
             "name": "from_date",
             "in": "query",
-            "description": "Inclusive lower bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted.",
+            "description": "Inclusive lower bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -1290,7 +1298,7 @@
           {
             "name": "through_date",
             "in": "query",
-            "description": "Inclusive upper bound on observation date, . Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
+            "description": "Inclusive upper bound on observation date. Use a valid YYYY-MM-DD calendar date; may be omitted. When both bounds are present, through_date must be on or after from_date.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -2192,13 +2200,60 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-proposed-integration": {
+          "status": "ratified-contract-only-runtime-inactive",
+          "request_schema": "DraftInternalChatRequest",
+          "reply_schema": "DraftInternalChatReply",
+          "delegation-profile": {
+            "protected_header": "DelegationProtectedHeader",
+            "claims": "DelegationClaims",
+            "request_body_binding": "SHA-256 of exact transmitted bytes",
+            "replay": "shared PostgreSQL unique jti reservation through exp plus five-second skew using restricted credentials; unavailable storage fails closed",
+            "key_rotation": "kid with bounded active/previous overlap"
+          },
+          "idempotency-profile": {
+            "key_scope": "subject + conversation_id + operation",
+            "fingerprint": "keyed non-reversible digest of exact validated request including context",
+            "replay_order": "recheck session, owner, applicable consent, conversation state, context dependencies and current data before any replay",
+            "same_request_unchanged": "reconstruct original success only from current unchanged backend-owned conversation state; never store response snapshots",
+            "changed_fingerprint_or_conversation_revision": "sanitized 409 idempotency_conflict",
+            "deleted_or_expired_conversation_data": "sanitized 410 result_unavailable without old content",
+            "authorized_original_deletion_replay": "bodyless 204",
+            "receipt_expiry": "at atomic commit, no later than conversation absolute expiry and at most 30 days after creation",
+            "after_expiry": "receipt removed; key is a new attempt, never a replay; client must use a fresh key",
+            "tombstone": "content-free and retained until original absolute conversation expiry; UUID never reused"
+          },
+          "backend-owned-interfaces": {
+            "authorize_and_recheck": "AuthorizationRecheckRequest -> AuthorizationRecheckReply; recheck before reads, writes, response release and replay; cancel work on false/unavailable.",
+            "append_turn": "ConversationTurnCommit -> ConversationTurnReceipt; in one PostgreSQL transaction lock/check conversation revision, consent and backend context dependencies, then atomically append user and assistant messages plus minimal receipt.",
+            "memory_read": "(subject, conversation_id, current consent revision, bounded limit/cursor) -> MemoryInterfacePage.",
+            "memory_write": "MemoryWriteRequest + Idempotency-Key -> MemoryInterfaceRecord; default 30 days after user confirmation, extended only after separate confirmation and never beyond 90 days.",
+            "memory_correct": "memory_id + expected_revision + Idempotency-Key -> MemoryInterfaceRecord.",
+            "memory_delete": "memory_id + Idempotency-Key -> bodyless 204; deletion remains available for authorized purge after withdrawal.",
+            "create_conversation": "ConversationCreateRequest -> ConversationRecord; requires current ai_chat and conversation_retention, backend derives subject and sets absolute expires_at=created_at+30 days."
+          },
+          "body-limit-bytes": 32768,
+          "token-budget": {
+            "maximum_input_tokens": 3072,
+            "maximum_output_tokens": 1024,
+            "maximum_combined_tokens": 4096,
+            "accounting": "Count rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead. Use a reliable model-and-revision-specific tokenizer or a documented conservative upper bound that includes provider overhead. If neither reliable accounting nor a documented conservative bound is available, fail closed with sanitized unavailable and do not dispatch inference.",
+            "effective_limit": "effective_output=min(1024, configured model output limit, min(4096, model context window)); effective_input=min(3072, configured model input limit, min(4096, model context window)-effective_output); actual input plus output must not exceed min(4096, model context window).",
+            "preserve": "Mandatory safety instructions and current user input.",
+            "reduce_first": "Reduce optional context before mandatory content, including retrieved evidence, memory, observations and periods.",
+            "over_budget": "If mandatory safety instructions and current user input cannot fit the effective input and combined limits, return sanitized context_budget_exceeded without provider inference.",
+            "http_request_bytes_are_tokens": false
+          },
+          "transport": "private service network + mutually authenticated TLS + narrowly scoped service credential",
+          "authorization-boundary": "Consent changes and protected operations serialize under the same per-subject backend lock. Turn persistence atomically checks consent, conversation revision and context dependencies. Withdrawal committed before a protected check denies it; after inference, response release rechecks under this lock. Withdrawal committed before the release check discards output. A response authorized and released before withdrawal cannot be recalled."
+        }
       }
     },
     "/internal/v1/chat/conversations": {
       "get": {
         "operationId": "aiConversations",
-        "description": "Backend service and delegated owner required.",
+        "description": "Backend service and delegated owner required. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2259,13 +2314,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/chat/conversations/{conversation_id}/messages": {
       "get": {
         "operationId": "aiMessages",
-        "description": "Backend service and delegated owner required.",
+        "description": "Backend service and delegated owner required. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2339,13 +2395,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/memories": {
       "get": {
         "operationId": "aiMemoryList",
-        "description": "Require backend caller, delegated owner and current consent.",
+        "description": "Require backend caller, delegated owner and current consent. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2406,13 +2463,14 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/memories/{memory_id}": {
       "patch": {
         "operationId": "aiMemoryCorrect",
-        "description": "Require backend caller, delegated owner and current consent. Enforce expected revision.",
+        "description": "Require backend caller, delegated owner and current consent. Enforce expected revision. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2491,11 +2549,12 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       },
       "delete": {
         "operationId": "aiMemoryDelete",
-        "description": "Require backend caller and delegated owner. Allow after revocation.",
+        "description": "Require backend caller and delegated owner. Allow after revocation. This legacy AI-owned prototype interface is not shared canonical persistence; backend owns conversation and memory records. Contract status: not enabled.",
         "x-owner": "ai",
         "security": [
           {
@@ -2557,7 +2616,8 @@
           {
             "url": "http://127.0.0.1:8001"
           }
-        ]
+        ],
+        "x-contract-status": "legacy-synthetic-ai-interface-not-shared-persistence"
       }
     },
     "/internal/v1/cycles": {
@@ -3118,7 +3178,7 @@
       },
       "put": {
         "operationId": "correctSymptomObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3168,6 +3228,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3202,11 +3265,12 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "delete": {
         "operationId": "deleteSymptomObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Authorized deletion replay returns bodyless 204. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3249,6 +3313,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3283,7 +3350,8 @@
               "example": "\"1\""
             }
           }
-        ]
+        ],
+        "x-observation-receipt-lifetime-seconds": 604800
       }
     },
     "/api/v1/bleeding/{bleeding_id}": {
@@ -3355,7 +3423,7 @@
       },
       "put": {
         "operationId": "correctBleedingObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Full replacement of an owned observation at expected_revision; stale revision returns 409. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3405,6 +3473,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3439,11 +3510,12 @@
               }
             }
           }
-        }
+        },
+        "x-observation-receipt-lifetime-seconds": 604800
       },
       "delete": {
         "operationId": "deleteBleedingObservation",
-        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Exact idempotent replay returns the original 204 receipt.",
+        "description": "Session-derived account ownership; never accept a body, path or cursor identity. Reject invalid local dates, IANA zones, timestamps and revisions with sanitized errors. Cache-Control: no-store on every response. Keep health values, dates, notes and cursors out of logs, traces and telemetry. Public record management does not authorize AI processing. Delete the owned observation at If-Match revision. Authorized deletion replay returns bodyless 204. Observation mutation receipts expire exactly 604800 seconds (seven 24-hour periods) after the committing transaction's server UTC timestamp. Within that lifetime the Idempotency-Key is scoped to the authenticated account and exact operation/resource; an incompatible request returns sanitized 409. Store only minimal outcome metadata, resource ID, committed revision when applicable, and a keyed non-reversible request fingerprint, never a health-response snapshot. Recheck session and owner authorization before replay. For creation/correction, reconstruct only an unchanged owned current resource and return its original success status; a changed resource returns sanitized 409, and a deleted resource returns sanitized 410 result_unavailable. An authorized deletion replay returns bodyless 204. After receipt expiry, the same key is a new attempt, not a historical replay; clients must use fresh keys, and the repeated request is evaluated as a new attempt against current state. The backend must not silently present it as a replay.",
         "x-owner": "platform",
         "security": [
           {
@@ -3486,6 +3558,9 @@
           },
           "503": {
             "$ref": "#/components/responses/ObservationError503"
+          },
+          "410": {
+            "$ref": "#/components/responses/ObservationError410"
           }
         },
         "parameters": [
@@ -3519,6 +3594,869 @@
               "pattern": "^\"[1-9][0-9]*\"$",
               "example": "\"1\""
             }
+          }
+        ],
+        "x-observation-receipt-lifetime-seconds": 604800
+      }
+    },
+    "/internal/v1/platform/authorization/recheck": {
+      "post": {
+        "operationId": "platformAuthorizationRecheck",
+        "summary": "Recheck current session, ownership and consent",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "authorization:recheck"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationRecheckReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationRecheckRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/conversations/{conversation_id}/turns": {
+      "post": {
+        "operationId": "platformConversationTurnAppend",
+        "summary": "Atomically append an authorized conversation turn",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationTurnReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationTurnCommit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/memories": {
+      "get": {
+        "operationId": "platformMemoryList",
+        "summary": "Read owner- and conversation-scoped memory",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfacePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "platformMemoryWrite",
+        "summary": "Create consented memory",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:write"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfaceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryWriteRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/memories/{memory_id}": {
+      "patch": {
+        "operationId": "platformMemoryCorrect",
+        "summary": "Correct owner-scoped memory",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:write"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryInterfaceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "platformMemoryDelete",
+        "summary": "Delete owner-scoped memory",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "memory:delete"
+            ]
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted or already absent",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/internal/v1/platform/purges": {
+      "post": {
+        "operationId": "platformPurge",
+        "summary": "Run a scoped purge",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "purge:run"
+            ]
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAcknowledgement"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/reminders/plan": {
+      "post": {
+        "operationId": "aiReminderPlan",
+        "summary": "Produce an advisory reminder plan",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "ai",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "reminders:plan"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderPlanReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderPlanRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/reminder-schedules": {
+      "post": {
+        "operationId": "platformReminderSchedule",
+        "summary": "Create or cancel a backend-owned reminder schedule",
+        "description": "Ratified contract interface; runtime-inactive. No real health-data processing, clinical use or public deployment is enabled. Recheck current authorization and applicable consent.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "reminders:write"
+            ]
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderScheduleReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          },
+          "404": {
+            "$ref": "#/components/responses/IntegrationError404"
+          },
+          "410": {
+            "$ref": "#/components/responses/IntegrationError410"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderScheduleRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/platform/conversations": {
+      "post": {
+        "operationId": "platformConversationCreate",
+        "summary": "Create a persistent backend-owned conversation",
+        "description": "Ratified contract interface; runtime-inactive. Requires current ai_chat and conversation_retention consent. Backend derives subject and assigns an absolute 30-day lifetime.",
+        "x-owner": "platform",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "security": [
+          {
+            "serviceToken": [
+              "chat:write"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/IntegrationError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/IntegrationError403"
+          },
+          "409": {
+            "$ref": "#/components/responses/IntegrationError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/IntegrationError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/IntegrationError429"
+          },
+          "503": {
+            "$ref": "#/components/responses/IntegrationError503"
+          }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:8000"
           }
         ]
       }
@@ -4129,14 +5067,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -4148,21 +5086,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -4181,10 +5119,15 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -4209,21 +5152,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "Bleeding": {
         "type": "object",
@@ -5277,14 +6296,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -5296,21 +6315,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -5329,10 +6348,15 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -5357,21 +6381,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "BleedingCorrection": {
         "type": "object",
@@ -5411,14 +6511,14 @@
           "overflow": {
             "type": "boolean",
             "example": false,
-            "description": "False is an observed answer; omitted means not reported."
+            "description": "True reports at least one overflow; false explicitly reports none within this complete anchored interval. Omission is unknown, never a whole-day conclusion."
           },
           "leakage_count": {
             "type": "integer",
             "example": 2,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Distinct user-reported leakage incidents in this complete anchored interval; zero explicitly means none and omission is unknown. Do not sum overlapping windows."
           },
           "product_type": {
             "type": "string",
@@ -5430,21 +6530,21 @@
               "disc",
               "other"
             ],
-            "description": "The reported category other remains stored as reported but is excluded from compatible-product count comparisons until its meaning is jointly defined."
+            "description": "Product category as reported. A product-change count requires a named pad, tampon, cup or disc; mixed or unclassified use cannot produce a comparable count."
           },
           "product_change_count": {
             "type": "integer",
             "example": 3,
             "minimum": 0,
             "maximum": 100,
-            "description": "Observed zero differs from missing. A complete anchored window is required for a count."
+            "description": "Actual replacement events for the named product type in this complete anchored interval; zero explicitly means none. Cup/disc emptying without replacement is excluded. Mixed or unclassified use is not comparable."
           },
           "observation_minutes": {
             "type": "integer",
             "example": 720,
             "minimum": 1,
             "maximum": 1440,
-            "description": "Positive elapsed minutes (not wall-clock minutes). Required with window_start and for count observations; may cross midnight or DST."
+            "description": "Positive elapsed minutes, not wall-clock minutes; the interval is [window_start, window_start + duration). Cross-midnight and DST are allowed."
           },
           "period_id": {
             "anyOf": [
@@ -5463,16 +6563,21 @@
             "format": "date-time",
             "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$",
             "example": "2020-03-09T09:00:00+05:30",
-            "description": "Offset-bearing start instant; offset must match the IANA timezone at that instant and its local date must equal date. Window is start-inclusive, end-exclusive."
+            "description": "Offset-bearing start instant. The offset must match the declared IANA timezone at that instant and its local date must equal date. Never infer chronology from record IDs."
           },
           "expected_revision": {
             "type": "integer",
             "minimum": 1,
             "example": 1,
             "description": "Exact current revision required for atomic replacement; booleans, strings and floats are invalid."
+          },
+          "window_complete": {
+            "type": "boolean",
+            "description": "True asserts the entire anchored elapsed-time interval was observed. False means incomplete coverage and cannot accompany overflow or a count. Omission means completeness was not reported.",
+            "example": true
           }
         },
-        "description": "Multiple observations on a local date are allowed. The account is derived only from the verified session.",
+        "description": "Multiple same-day observations are allowed. Account identity comes only from the verified session. Only a validated observation instant establishes within-day chronology; IDs and insert times do not. Missing values remain unknown.",
         "anyOf": [
           {
             "required": [
@@ -5497,21 +6602,97 @@
         ],
         "dependentRequired": {
           "window_start": [
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "observation_minutes": [
-            "window_start"
+            "window_start",
+            "window_complete"
           ],
           "leakage_count": [
             "window_start",
-            "observation_minutes"
+            "observation_minutes",
+            "window_complete"
           ],
           "product_change_count": [
-            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete",
+            "product_type"
+          ],
+          "window_complete": [
             "window_start",
             "observation_minutes"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "BleedingHistory": {
         "type": "object",
@@ -5541,6 +6722,1677 @@
             ]
           }
         }
+      },
+      "IntegrationConsentScope": {
+        "type": "string",
+        "enum": [
+          "ai_chat",
+          "cycle_history_ai",
+          "observation_ai",
+          "semantic_memory",
+          "reminders",
+          "history_retention",
+          "conversation_retention"
+        ],
+        "description": "Ratified purpose registry. Purposes are separate grants; each new interface remains runtime-inactive until coordinated synthetic integration.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-proposed-policy-versions": {
+          "ai_chat": "v1",
+          "cycle_history_ai": "v1",
+          "observation_ai": "v1",
+          "semantic_memory": "v1",
+          "reminders": "v1",
+          "history_retention": "v1",
+          "conversation_retention": "v1"
+        }
+      },
+      "ConsentRevisionBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "revision",
+          "policy_version"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "policy_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "description": "Exact effective consent revision and server-owned policy version bound into a proposed service delegation.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConsentRevisionVector": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ConsentRevisionBinding"
+        },
+        "minItems": 1,
+        "maxItems": 7,
+        "uniqueItems": true,
+        "description": "Sorted by scope; at most one entry per scope. Maximum seven entries covers all applicable purposes. Include the operation purpose and only the separate purposes actually used. Persistent chat requires ai_chat and conversation_retention; context use additionally requires cycle_history_ai and/or observation_ai.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-unique-key": "scope",
+        "allOf": [
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "ai_chat"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "cycle_history_ai"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "observation_ai"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "semantic_memory"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "reminders"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "history_retention"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "conversation_retention"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 1
+          }
+        ]
+      },
+      "DelegationProtectedHeader": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "alg",
+          "typ",
+          "kid"
+        ],
+        "properties": {
+          "alg": {
+            "const": "RS256"
+          },
+          "typ": {
+            "const": "sakhi-chat-delegation+jwt"
+          },
+          "kid": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          }
+        },
+        "description": "Proposed compact JWS protected header; accept configured active and bounded-overlap previous keys only.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "DelegationClaims": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "iss",
+          "aud",
+          "sub",
+          "act",
+          "scope",
+          "iat",
+          "nbf",
+          "exp",
+          "jti",
+          "purpose",
+          "consent",
+          "request_id",
+          "method",
+          "path",
+          "body_sha256",
+          "idempotency_key",
+          "conversation_id"
+        ],
+        "properties": {
+          "iss": {
+            "const": "sakhi-backend"
+          },
+          "aud": {
+            "const": "sakhi-ai-service"
+          },
+          "sub": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Canonical account UUID from verified backend session.",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "act": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sub"
+            ],
+            "properties": {
+              "sub": {
+                "const": "sakhi-backend"
+              }
+            },
+            "description": "Backend actor."
+          },
+          "scope": {
+            "const": "chat:run"
+          },
+          "iat": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nbf": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exp": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "jti": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Unique token ID; UUIDv4.",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "purpose": {
+            "const": "ai_chat"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "method": {
+            "const": "POST"
+          },
+          "path": {
+            "const": "/internal/v1/chat/messages"
+          },
+          "body_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Backend-owned conversation bound into this request delegation."
+          }
+        },
+        "description": "Ratified proposed RS256 delegation: request-bound, maximum 60-second lifetime, five-second clock skew. Binds subject, conversation, request, purpose, consent, method/path, exact body digest and idempotency key. PostgreSQL jti reservation is shared and atomic.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-key-rotation": "kid identifies configured key; accept active and bounded-overlap previous keys only; removal revokes immediately."
+      },
+      "PeriodContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start_date",
+          "end_date",
+          "timezone"
+        ],
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "description": "Minimal period context. Null end_date remains ongoing/unknown. No account or record ID is supplied to the model.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "SymptomContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "kind"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cramps",
+              "pain",
+              "mood",
+              "fatigue",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          }
+        },
+        "description": "ADR-010 symptom context. Omitted severity remains unknown; zero is an observed subjective score. Notes and identifiers are excluded. Multiple same-day entries do not imply occurrence order.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "BleedingContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "heavy",
+              "light",
+              "moderate",
+              "spotting",
+              "unknown"
+            ]
+          },
+          "overflow": {
+            "type": "boolean"
+          },
+          "leakage_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "pad",
+              "tampon",
+              "cup",
+              "disc",
+              "other"
+            ]
+          },
+          "product_change_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "observation_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "window_complete": {
+            "type": "boolean"
+          }
+        },
+        "description": "ADR-010 bleeding measures without notes, period links, account IDs or observation IDs. Omitted measures remain unknown; backend validates timezone and completeness before release.",
+        "anyOf": [
+          {
+            "required": [
+              "flow"
+            ]
+          },
+          {
+            "required": [
+              "overflow"
+            ]
+          },
+          {
+            "required": [
+              "leakage_count"
+            ]
+          },
+          {
+            "required": [
+              "product_change_count"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "window_start": [
+            "observation_minutes",
+            "window_complete"
+          ],
+          "observation_minutes": [
+            "window_start",
+            "window_complete"
+          ],
+          "overflow": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ],
+          "leakage_count": [
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ],
+          "product_change_count": [
+            "product_type",
+            "window_start",
+            "observation_minutes",
+            "window_complete"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "overflow"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "leakage_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "product_change_count"
+              ]
+            },
+            "then": {
+              "properties": {
+                "window_complete": {
+                  "const": true
+                },
+                "product_type": {
+                  "enum": [
+                    "pad",
+                    "tampon",
+                    "cup",
+                    "disc"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "PrivateContextEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "context_version",
+          "as_of_utc",
+          "periods",
+          "symptoms",
+          "bleeding"
+        ],
+        "properties": {
+          "context_version": {
+            "const": "v1"
+          },
+          "as_of_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periods": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/PeriodContext"
+            }
+          },
+          "symptoms": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/SymptomContext"
+            }
+          },
+          "bleeding": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/BleedingContext"
+            }
+          }
+        },
+        "description": "Backend-selected context: at most 12 periods, 30 symptoms and 30 bleeding observations. Excludes identity, canonical IDs, links, notes, cursors and dependency records. Missing remains missing; as_of_utc is trusted and separate. Overall transmitted request is capped at 32768 bytes. The independent token budget is 3072 input, 1024 output and 4096 combined, lowered to fit configured model limits.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-inference-token-budget": {
+          "maximum_input_tokens": 3072,
+          "maximum_output_tokens": 1024,
+          "maximum_combined_tokens": 4096
+        }
+      },
+      "AuthorizationRecheckRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "delegation_jti",
+          "subject",
+          "lease_id",
+          "conversation_id",
+          "purpose",
+          "consent"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid",
+            "description": "jti from the verified signed delegation."
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Verified delegation subject; must match current backend session owner."
+          }
+        },
+        "description": "Recheck the verified delegation binding, current session, owner, consent, conversation state and server-side context dependencies. Dependencies are looked up by request_id and never accepted from the AI caller.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "AuthorizationRecheckReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "authorized",
+          "cancel_request",
+          "reason"
+        ],
+        "properties": {
+          "authorized": {
+            "type": "boolean"
+          },
+          "cancel_request": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "current",
+              "withdrawn",
+              "revision_stale",
+              "conversation_unavailable",
+              "session_revoked",
+              "unavailable"
+            ]
+          },
+          "authorization_lease": {
+            "$ref": "#/components/schemas/AuthorizationLeaseBinding"
+          }
+        },
+        "description": "Denied/unavailable recheck cancels outstanding work and discards output. An authorized reply carries a lease binding to delegation jti, request ID, subject, conversation and exact consent vector.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "authorized": {
+                  "const": true
+                }
+              },
+              "required": [
+                "authorized"
+              ]
+            },
+            "then": {
+              "properties": {
+                "cancel_request": {
+                  "const": false
+                },
+                "reason": {
+                  "const": "current"
+                }
+              },
+              "required": [
+                "authorization_lease"
+              ]
+            },
+            "else": {
+              "properties": {
+                "cancel_request": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ConversationTurnCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "request_id",
+          "expected_revision",
+          "user_message",
+          "assistant_message"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user_message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "assistant_message": {
+            "$ref": "#/components/schemas/DraftInternalChatReply"
+          }
+        },
+        "description": "Backend-owned atomic append interface. Commit messages and receipt together after current authorization recheck; AI does not persist canonical turns.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "MemoryInterfaceRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "memory_id",
+          "conversation_id",
+          "content",
+          "revision",
+          "provenance",
+          "expires_at"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "direct_user",
+              "generated_summary",
+              "application_metadata"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retention_extension_confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "description": "Backend-owned memory. Requires current semantic_memory consent. Expires 30 days after confirmation by default; extension requires separate explicit user confirmation and is capped at 90 days after confirmation. Derived indexes are purgeable AI-side retrieval derivatives.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "GovernedCitation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "source_version",
+          "locator",
+          "content_sha256"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "source_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "content_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "description": "Application-issued reference from governed retrieval only. Validate current approval, exact source/version, retrieved content eligibility and content hash/integrity before use and again before response release. The model cannot author metadata, URLs or quotations.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "IntegrationErrorDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unauthenticated",
+              "forbidden",
+              "token_replayed",
+              "consent_stale",
+              "idempotency_conflict",
+              "conversation_unavailable",
+              "result_unavailable",
+              "invalid_input",
+              "rate_limited",
+              "unavailable",
+              "context_budget_exceeded"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "description": "Sanitized error detail; exclude identifiers, health values, provider text, SQL and token data. context_budget_exceeded means mandatory safety/current-user content cannot fit the effective model budget and inference was not dispatched.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "IntegrationError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/IntegrationErrorDetail"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        "description": "Sanitized internal error envelope; responses are no-store.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "PurgeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purge_id",
+          "subject",
+          "reason"
+        ],
+        "properties": {
+          "purge_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "consent_withdrawn",
+              "user_deletion",
+              "retention_expired",
+              "correction"
+            ]
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "scopes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/IntegrationConsentScope"
+            },
+            "maxItems": 7
+          }
+        },
+        "description": "Backend-issued scoped purge. Retry partial failures. Purge AI-side live derivatives within a 24-hour target and reapply tombstones before restored data is made accessible.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "PurgeAcknowledgement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purge_id",
+          "service",
+          "status",
+          "acknowledged_at"
+        ],
+        "properties": {
+          "purge_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "service": {
+            "type": "string",
+            "enum": [
+              "backend",
+              "ai"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "pending",
+              "already_absent"
+            ]
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        },
+        "description": "No sensitive counts or payloads. Withdrawal immediately denies access. Live AI-side derivatives are purged through retryable work with a 24-hour target. Backup expiry is proposed at 35 days for synthetic MVP only; restore must reapply tombstones before access.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ReminderPlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "kind",
+          "due_local",
+          "timezone",
+          "opted_in",
+          "consent_revision",
+          "now_utc"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "period",
+              "follow_up",
+              "observation"
+            ]
+          },
+          "due_local": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?$",
+            "description": "Naive local wall time; timezone is supplied separately. DST gaps and folds require an explicit pending policy."
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "opted_in": {
+            "type": "boolean"
+          },
+          "consent_revision": {
+            "$ref": "#/components/schemas/ConsentRevisionBinding"
+          },
+          "quiet_start": {
+            "type": "string",
+            "format": "time"
+          },
+          "quiet_end": {
+            "type": "string",
+            "format": "time"
+          },
+          "now_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Backend supplies trusted now_utc and current consent. Planner is advisory and never delivers notifications.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ReminderPlanReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "status",
+          "reason",
+          "original_due_utc",
+          "send_at_utc"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "deferred",
+              "denied",
+              "expired"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "quiet_hours",
+              "opt_in_required",
+              "consent_withdrawn",
+              "past_due",
+              "ambiguous_local_time",
+              "nonexistent_local_time"
+            ]
+          },
+          "original_due_utc": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "send_at_utc": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "Advisory plan only. Backend validates and owns durable schedule and delivery.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ReminderScheduleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "plan",
+          "consent_revision"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ReminderPlanReply"
+          },
+          "consent_revision": {
+            "$ref": "#/components/schemas/ConsentRevisionBinding"
+          }
+        },
+        "description": "Backend-owned scheduler interface. Recheck idempotency, current reminders consent and opt-in before enqueue and delivery. Delivery is mock-only; no live notification channel or copy is authorized.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ReminderScheduleReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_id",
+          "status"
+        ],
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "cancelled",
+              "already_exists",
+              "denied"
+            ]
+          },
+          "scheduled_at_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Synthetic schedule receipt; not evidence of delivery.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationTurnReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "request_id",
+          "revision",
+          "user_message_id",
+          "assistant_message_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user_message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assistant_message_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "description": "Backend-created receipt for an atomically appended turn; it contains identifiers and revision only.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "MemoryWriteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "content",
+          "provenance",
+          "user_confirmation_id"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "direct_user",
+              "generated_summary",
+              "application_metadata"
+            ]
+          },
+          "user_confirmation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Backend-issued confirmation reference; no memory is persisted without explicit user confirmation."
+          }
+        },
+        "description": "Backend-owned memory write. Current semantic_memory consent is required; model output alone cannot create direct_user provenance or set expiry. Default expiry is 30 days after user confirmation.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "MemoryInterfacePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/MemoryInterfaceRecord"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "Owner- and conversation-scoped memory page; cursor is opaque and never passed to the model.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "AuthorizationLease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "request_id",
+          "conversation_id",
+          "consent"
+        ],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          }
+        },
+        "description": "Short-lived backend-issued authorization lease. Exact expiry and transport remain pending.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "DraftInternalChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "content",
+          "context"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "description": "Required backend-owned conversation ID."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "context": {
+            "$ref": "#/components/schemas/PrivateContextEnvelope"
+          }
+        },
+        "description": "Strict stateless AI request. Backend owns and validates conversation ID. No model-supplied identity is accepted. Maximum transmitted body is 32768 bytes; reject over-limit requests before parsing.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-draft-only": false,
+        "x-runtime-active": false
+      },
+      "DraftInternalChatReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "message_id",
+          "reply",
+          "status",
+          "proposal",
+          "citations"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "00000000-0000-4000-8000-000000000001",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": "string",
+            "example": "Synthetic sample",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "status": {
+            "type": "string",
+            "example": "mock",
+            "enum": [
+              "mock",
+              "answered",
+              "needs_confirmation",
+              "safety",
+              "unavailable"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InternalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/GovernedCitation"
+            }
+          }
+        },
+        "x-contract-status": "ratified-contract-only-runtime-inactive",
+        "x-draft-only": false,
+        "x-runtime-active": false
+      },
+      "AuthorizationLeaseBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "delegation_jti",
+          "request_id",
+          "subject",
+          "conversation_id",
+          "purpose",
+          "consent",
+          "expires_at"
+        ],
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delegation_jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/IntegrationConsentScope"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Backend-issued lease expires no later than its delegation and cannot be transferred across delegation jti, request, subject or conversation.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "BackendContextDependencyRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "subject",
+          "conversation_id",
+          "record_type",
+          "canonical_record_id",
+          "revision"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "record_type": {
+            "type": "string",
+            "enum": [
+              "period",
+              "symptom_observation",
+              "bleeding_observation"
+            ]
+          },
+          "canonical_record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "description": "Backend-internal persistence record only; never accepted from or transmitted to the AI service. Backend rechecks every dependency before protected operations, commit, release and replay.",
+        "x-owner": "platform",
+        "x-wire-schema": false,
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "consent"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentRevisionVector"
+          }
+        },
+        "description": "Backend creates persistent conversation only with current ai_chat and conversation_retention grants. Subject comes from verified session, not this body.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "created_at",
+          "expires_at",
+          "revision"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "description": "Backend-owned conversation. expires_at is exactly created_at plus 30 days; activity never extends it.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ConversationTombstone": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversation_id",
+          "original_expires_at",
+          "deleted_at"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Minimal content-free tombstone. Prevents ID resurrection and supports unavailable-result responses until the conversation original absolute expiry; then it and associated metadata can be purged. UUIDs are never reused.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "ChatReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "conversation_id",
+          "operation",
+          "idempotency_key_fingerprint",
+          "request_fingerprint",
+          "request_id",
+          "committed_revision",
+          "outcome_status",
+          "expires_at"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "conversation.turn",
+              "conversation.delete"
+            ]
+          },
+          "idempotency_key_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "request_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "committed_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "outcome_status": {
+            "type": "integer",
+            "enum": [
+              200,
+              201,
+              204
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Minimal keyed, non-reversible receipt, no payload or response snapshot. Atomic with turn persistence and expires no later than conversation absolute expiry (maximum 30 days). Deletion invalidates all content receipts but retains its minimal deletion receipt for authorized identical bodyless 204 replay.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
+      },
+      "InferenceTokenBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "maximum_input_tokens",
+          "maximum_output_tokens",
+          "maximum_combined_tokens",
+          "effective_model_limit",
+          "accounting_requirement",
+          "mandatory_content",
+          "optional_context_policy",
+          "over_budget_outcome",
+          "input_components",
+          "http_request_bytes_are_tokens"
+        ],
+        "properties": {
+          "maximum_input_tokens": {
+            "const": 3072
+          },
+          "maximum_output_tokens": {
+            "const": 1024
+          },
+          "maximum_combined_tokens": {
+            "const": 4096
+          },
+          "effective_model_limit": {
+            "type": "string",
+            "const": "effective_output=min(1024, configured model output limit, min(4096, model context window)); effective_input=min(3072, configured model input limit, min(4096, model context window)-effective_output); actual input plus output must not exceed min(4096, model context window)."
+          },
+          "accounting_requirement": {
+            "type": "string",
+            "const": "Count rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead. Use a reliable model-and-revision-specific tokenizer or a documented conservative upper bound that includes provider overhead. If neither reliable accounting nor a documented conservative bound is available, fail closed with sanitized unavailable and do not dispatch inference."
+          },
+          "input_components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "system_instructions",
+                "current_user_input",
+                "memory",
+                "observations",
+                "retrieved_evidence",
+                "provider_specific_prompt_overhead"
+              ]
+            },
+            "minItems": 6,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "mandatory_content": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mandatory_safety_instructions",
+                "current_user_input"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true
+          },
+          "optional_context_policy": {
+            "type": "string",
+            "const": "Reduce optional context first, including retrieved evidence, memory, observations and periods; never reduce mandatory content."
+          },
+          "over_budget_outcome": {
+            "type": "string",
+            "const": "If mandatory safety instructions and current user input cannot fit the effective input and combined limits, return sanitized context_budget_exceeded without provider inference."
+          },
+          "http_request_bytes_are_tokens": {
+            "const": false
+          }
+        },
+        "description": "Ratified synthetic-MVP inference budget. These token maxima are independent of the 32768-byte HTTP request cap.",
+        "x-contract-status": "ratified-contract-only-runtime-inactive"
       }
     },
     "responses": {
@@ -5678,7 +8530,7 @@
         }
       },
       "ObservationError409": {
-        "description": "Conflict or idempotency replay mismatch",
+        "description": "Conflict; on mutations, stale revision, incompatible idempotency key, or changed-resource replay",
         "content": {
           "application/json": {
             "schema": {
@@ -5774,7 +8626,289 @@
             }
           }
         }
+      },
+      "ObservationError410": {
+        "description": "Expired result of a still-valid idempotency receipt: sanitized result_unavailable, no health values",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error",
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "const": "result_unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        }
+      },
+      "IntegrationError401": {
+        "description": "Delegation missing or invalid",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError403": {
+        "description": "Delegation scope or current purpose authorization denied",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError409": {
+        "description": "Replay, stale authorization or idempotency conflict",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError422": {
+        "description": "Malformed or unsupported request",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError429": {
+        "description": "Rate limit exceeded",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError503": {
+        "description": "Authorization, replay store or AI service unavailable",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError410": {
+        "description": "Conversation data or replay result is deleted or expired",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
+      },
+      "IntegrationError404": {
+        "description": "Conversation or memory not found or not owned by delegated subject",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "no-store"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationError"
+            }
+          }
+        }
       }
+    }
+  },
+  "x-shared-ai-integration-status": "ratified-contract-only-runtime-inactive",
+  "x-proposed-interface-signatures": {
+    "ai_chat": {
+      "owner": "ai",
+      "method": "POST",
+      "path": "/internal/v1/chat/messages",
+      "request": "DraftInternalChatRequest",
+      "response": "DraftInternalChatReply"
+    },
+    "authorization_recheck": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/authorization/recheck",
+      "request": "AuthorizationRecheckRequest",
+      "response": "AuthorizationRecheckReply"
+    },
+    "conversation_turn_commit": {
+      "owner": "platform",
+      "method": "transactional application interface",
+      "request": "ConversationTurnCommit",
+      "response": "ConversationTurnReceipt"
+    },
+    "memory_read": {
+      "owner": "platform",
+      "method": "GET",
+      "path": "/internal/v1/platform/memories",
+      "response": "MemoryInterfacePage"
+    },
+    "memory_write": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/memories",
+      "request": "MemoryWriteRequest",
+      "response": "MemoryInterfaceRecord"
+    },
+    "memory_correct": {
+      "owner": "platform",
+      "method": "PATCH",
+      "path": "/internal/v1/platform/memories/{memory_id}",
+      "request": "MemoryCorrection",
+      "response": "MemoryInterfaceRecord"
+    },
+    "memory_delete": {
+      "owner": "platform",
+      "method": "DELETE",
+      "path": "/internal/v1/platform/memories/{memory_id}",
+      "response": "204"
+    },
+    "purge": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/purges",
+      "request": "PurgeRequest",
+      "response": "PurgeAcknowledgement"
+    },
+    "reminder_plan": {
+      "owner": "ai",
+      "method": "POST",
+      "path": "/internal/v1/reminders/plan",
+      "request": "ReminderPlanRequest",
+      "response": "ReminderPlanReply"
+    },
+    "reminder_schedule": {
+      "owner": "platform",
+      "method": "POST",
+      "path": "/internal/v1/platform/reminder-schedules",
+      "request": "ReminderScheduleRequest",
+      "response": "ReminderScheduleReceipt"
     }
   }
 }

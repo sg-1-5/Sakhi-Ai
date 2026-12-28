@@ -145,6 +145,17 @@ input:hover { border-color: #af8c8e; }
 .pagination { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: 1.5rem; }
 .pagination span { color: var(--muted); font-size: .8rem; }
 .history-note { color: #665956; font-size: .72rem; line-height: 1.5; margin: 1.4rem 0 0; }
+.observations-panel { margin-top: 1.4rem; }
+.observations-grid { display: grid; grid-template-columns: minmax(260px, .9fr) minmax(0, 1.2fr); gap: 1.4rem; margin-top: 1.2rem; }
+.observation-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.2rem; }
+.observation-form { padding: 1.1rem; background: #fbf7f4; border-radius: .7rem; }
+.observation-form h3, .observation-history h3 { margin: .1rem 0 1rem; }
+.observation-form label { margin-top: .8rem; }
+.observation-form input, .observation-form select { width: 100%; }
+.observation-form .field-help { font-size: .76rem; color: var(--muted); line-height: 1.5; margin: .3rem 0 .7rem; }
+.observation-history { min-width: 0; overflow-wrap: anywhere; }
+.observation-history .period-item p { color: var(--muted); line-height: 1.6; font-size: .82rem; }
+@media (max-width: 850px) { .observations-grid { grid-template-columns: 1fr; } }
 .dashboard-footer { padding: 2.5rem 0 .5rem; color: #6b5f5b; font-size: .7rem; }
 
 /* Recorded calendar and descriptive history */

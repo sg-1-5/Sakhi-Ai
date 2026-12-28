@@ -273,7 +273,8 @@
       "product_type": "pad",
       "product_change_count": 3,
       "observation_minutes": 720,
-      "window_start": "2030-03-09T09:00:00+05:30"
+      "window_start": "2030-03-09T09:00:00+05:30",
+      "window_complete": true
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -287,7 +288,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 1
@@ -545,7 +547,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "period_id": null,
-            "window_start": "2030-03-09T09:00:00+05:30"
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -612,7 +615,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "period_id": null,
-            "window_start": "2030-03-09T09:00:00+05:30"
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -881,7 +885,8 @@
       "product_type": "pad",
       "product_change_count": 3,
       "observation_minutes": 720,
-      "window_start": "2030-03-09T09:00:00+05:30"
+      "window_start": "2030-03-09T09:00:00+05:30",
+      "window_complete": true
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -895,7 +900,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "period_id": null,
-        "window_start": "2030-03-09T09:00:00+05:30"
+        "window_start": "2030-03-09T09:00:00+05:30",
+        "window_complete": true
       },
       "source": "confirmed_chat",
       "revision": 1
@@ -1104,7 +1110,8 @@
             "product_change_count": 3,
             "observation_minutes": 720,
             "window_start": "2030-03-09T09:00:00+05:30",
-            "period_id": null
+            "period_id": null,
+            "window_complete": true
           },
           "source": "manual",
           "revision": 1
@@ -1134,7 +1141,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 1
@@ -1159,7 +1167,8 @@
       "product_change_count": 3,
       "observation_minutes": 720,
       "window_start": "2030-03-09T09:00:00+05:30",
-      "expected_revision": 1
+      "expected_revision": 1,
+      "window_complete": true
     },
     "response_headers": {
       "Cache-Control": "no-store"
@@ -1176,7 +1185,8 @@
         "product_change_count": 3,
         "observation_minutes": 720,
         "window_start": "2030-03-09T09:00:00+05:30",
-        "period_id": null
+        "period_id": null,
+        "window_complete": true
       },
       "source": "manual",
       "revision": 2
@@ -1196,5 +1206,774 @@
       "Cache-Control": "no-store"
     },
     "auth": "synthetic auth context"
+  },
+  "_observation_errors": {
+    "409": {
+      "error": {
+        "code": "conflict",
+        "message": "Synthetic conflict."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "410": {
+      "error": {
+        "code": "result_unavailable",
+        "message": "Synthetic result unavailable."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "_integration": {
+    "consent_revision_vector": [
+      {
+        "scope": "ai_chat",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "conversation_retention",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "cycle_history_ai",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "history_retention",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "observation_ai",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "reminders",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      {
+        "scope": "semantic_memory",
+        "revision": 1,
+        "policy_version": "v1"
+      }
+    ],
+    "delegation_header": {
+      "alg": "RS256",
+      "typ": "sakhi-chat-delegation+jwt",
+      "kid": "synthetic-active"
+    },
+    "delegation_claims": {
+      "iss": "sakhi-backend",
+      "aud": "sakhi-ai-service",
+      "sub": "00000000-0000-4000-8000-000000000001",
+      "act": {
+        "sub": "sakhi-backend"
+      },
+      "scope": "chat:run",
+      "iat": 1899321600,
+      "nbf": 1899321600,
+      "exp": 1899321660,
+      "jti": "00000000-0000-4000-8000-000000000002",
+      "purpose": "ai_chat",
+      "consent": [
+        {
+          "scope": "ai_chat",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "conversation_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "cycle_history_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "history_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "observation_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "reminders",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "semantic_memory",
+          "revision": 1,
+          "policy_version": "v1"
+        }
+      ],
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "method": "POST",
+      "path": "/internal/v1/chat/messages",
+      "body_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "idempotency_key": "synthetic-operation-0001",
+      "conversation_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "authorization_recheck": {
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "lease_id": "00000000-0000-4000-8000-000000000004",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "purpose": "ai_chat",
+      "consent": [
+        {
+          "scope": "ai_chat",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "conversation_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "cycle_history_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "history_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "observation_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "reminders",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "semantic_memory",
+          "revision": 1,
+          "policy_version": "v1"
+        }
+      ],
+      "delegation_jti": "00000000-0000-4000-8000-000000000002",
+      "subject": "00000000-0000-4000-8000-000000000001"
+    },
+    "authorization_recheck_reply": {
+      "authorized": true,
+      "cancel_request": false,
+      "reason": "current",
+      "authorization_lease": {
+        "lease_id": "00000000-0000-4000-8000-000000000004",
+        "delegation_jti": "00000000-0000-4000-8000-000000000002",
+        "request_id": "00000000-0000-4000-8000-000000000003",
+        "subject": "00000000-0000-4000-8000-000000000001",
+        "conversation_id": "00000000-0000-4000-8000-000000000001",
+        "purpose": "ai_chat",
+        "consent": [
+          {
+            "scope": "ai_chat",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "conversation_retention",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "cycle_history_ai",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "history_retention",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "observation_ai",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "reminders",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "semantic_memory",
+            "revision": 1,
+            "policy_version": "v1"
+          }
+        ],
+        "expires_at": "2030-03-10T00:00:30Z"
+      }
+    },
+    "turn_commit": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "expected_revision": 1,
+      "user_message": "Synthetic integration fixture only.",
+      "assistant_message": {
+        "conversation_id": "00000000-0000-4000-8000-000000000001",
+        "message_id": "00000000-0000-4000-8000-000000000001",
+        "reply": "Synthetic reply for the development fixture.",
+        "status": "mock",
+        "proposal": null,
+        "citations": []
+      }
+    },
+    "memory_record": {
+      "memory_id": "00000000-0000-4000-8000-000000000005",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic preference fixture.",
+      "revision": 1,
+      "provenance": "direct_user",
+      "expires_at": "2030-04-01T00:00:00Z",
+      "confirmed_at": "2030-03-01T00:00:00Z",
+      "retention_extension_confirmed_at": null
+    },
+    "purge_request": {
+      "purge_id": "00000000-0000-4000-8000-000000000006",
+      "subject": "00000000-0000-4000-8000-000000000001",
+      "reason": "consent_withdrawn",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "scopes": [
+        "semantic_memory"
+      ]
+    },
+    "purge_acknowledgement": {
+      "purge_id": "00000000-0000-4000-8000-000000000006",
+      "service": "ai",
+      "status": "complete",
+      "acknowledged_at": "2030-03-10T00:00:00Z"
+    },
+    "reminder_request": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "kind": "follow_up",
+      "due_local": "2030-03-12T09:00:00",
+      "timezone": "Asia/Kolkata",
+      "opted_in": true,
+      "consent_revision": {
+        "scope": "reminders",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      "quiet_start": "22:00:00",
+      "quiet_end": "07:00:00",
+      "now_utc": "2030-03-10T00:00:00Z"
+    },
+    "reminder_reply": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "status": "scheduled",
+      "reason": "eligible",
+      "original_due_utc": "2030-03-12T03:30:00Z",
+      "send_at_utc": "2030-03-12T03:30:00Z"
+    },
+    "reminder_schedule_request": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "plan": {
+        "occurrence_id": "00000000-0000-4000-8000-000000000007",
+        "status": "scheduled",
+        "reason": "eligible",
+        "original_due_utc": "2030-03-12T03:30:00Z",
+        "send_at_utc": "2030-03-12T03:30:00Z"
+      },
+      "consent_revision": {
+        "scope": "reminders",
+        "revision": 1,
+        "policy_version": "v1"
+      }
+    },
+    "reminder_schedule_receipt": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "status": "accepted",
+      "scheduled_at_utc": "2030-03-10T00:00:00Z"
+    },
+    "authorization_denied_reply": {
+      "authorized": false,
+      "cancel_request": true,
+      "reason": "withdrawn"
+    },
+    "turn_receipt": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "revision": 2,
+      "user_message_id": "00000000-0000-4000-8000-000000000008",
+      "assistant_message_id": "00000000-0000-4000-8000-000000000009"
+    },
+    "memory_write": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic preference fixture.",
+      "provenance": "direct_user",
+      "user_confirmation_id": "00000000-0000-4000-8000-000000000010"
+    },
+    "memory_page": {
+      "items": [
+        {
+          "memory_id": "00000000-0000-4000-8000-000000000005",
+          "conversation_id": "00000000-0000-4000-8000-000000000001",
+          "content": "Synthetic preference fixture.",
+          "revision": 1,
+          "provenance": "direct_user",
+          "expires_at": "2030-04-01T00:00:00Z",
+          "confirmed_at": "2030-03-01T00:00:00Z",
+          "retention_extension_confirmed_at": null
+        }
+      ],
+      "next_cursor": null
+    },
+    "conflict_error": {
+      "error": {
+        "code": "idempotency_conflict",
+        "message": "The request conflicts with the current result."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000003"
+    },
+    "unavailable_error": {
+      "error": {
+        "code": "result_unavailable",
+        "message": "The result is no longer available."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000003"
+    },
+    "chat_request": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic integration fixture only.",
+      "context": {
+        "context_version": "v1",
+        "as_of_utc": "2030-03-10T00:00:00Z",
+        "periods": [
+          {
+            "start_date": "2030-03-01",
+            "end_date": null,
+            "timezone": "Asia/Kolkata"
+          }
+        ],
+        "symptoms": [
+          {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "kind": "pain",
+            "severity": 0
+          }
+        ],
+        "bleeding": [
+          {
+            "date": "2030-03-09",
+            "timezone": "Asia/Kolkata",
+            "flow": "light",
+            "overflow": false,
+            "leakage_count": 0,
+            "product_type": "pad",
+            "product_change_count": 1,
+            "observation_minutes": 720,
+            "window_start": "2030-03-09T09:00:00+05:30",
+            "window_complete": true
+          }
+        ]
+      }
+    },
+    "chat_reply": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "message_id": "00000000-0000-4000-8000-000000000001",
+      "reply": "Synthetic reply for the development fixture.",
+      "status": "mock",
+      "proposal": null,
+      "citations": [
+        {
+          "source_id": "synthetic-source-001",
+          "source_version": "v1",
+          "locator": "section-1",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ]
+    },
+    "chat_receipt": {
+      "subject": "00000000-0000-4000-8000-000000000001",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "operation": "conversation.turn",
+      "idempotency_key_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "committed_revision": 2,
+      "outcome_status": 201,
+      "expires_at": "2030-03-30T00:00:00Z"
+    },
+    "conversation_create": {
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "consent": [
+        {
+          "scope": "ai_chat",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "conversation_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        }
+      ]
+    },
+    "conversation_record": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2030-03-01T00:00:00Z",
+      "expires_at": "2030-03-31T00:00:00Z",
+      "revision": 1
+    },
+    "conversation_tombstone": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "original_expires_at": "2030-03-31T00:00:00Z",
+      "deleted_at": "2030-03-10T00:00:00Z"
+    },
+    "context_dependency": {
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "subject": "00000000-0000-4000-8000-000000000001",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "record_type": "symptom_observation",
+      "canonical_record_id": "00000000-0000-4000-8000-000000000011",
+      "revision": 2
+    },
+    "inference_token_budget": {
+      "maximum_input_tokens": 3072,
+      "maximum_output_tokens": 1024,
+      "maximum_combined_tokens": 4096,
+      "effective_model_limit": "effective_output=min(1024, configured model output limit, min(4096, model context window)); effective_input=min(3072, configured model input limit, min(4096, model context window)-effective_output); actual input plus output must not exceed min(4096, model context window).",
+      "accounting_requirement": "Count rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead. Use a reliable model-and-revision-specific tokenizer or a documented conservative upper bound that includes provider overhead. If neither reliable accounting nor a documented conservative bound is available, fail closed with sanitized unavailable and do not dispatch inference.",
+      "input_components": [
+        "system_instructions",
+        "current_user_input",
+        "memory",
+        "observations",
+        "retrieved_evidence",
+        "provider_specific_prompt_overhead"
+      ],
+      "mandatory_content": [
+        "mandatory_safety_instructions",
+        "current_user_input"
+      ],
+      "optional_context_policy": "Reduce optional context first, including retrieved evidence, memory, observations and periods; never reduce mandatory content.",
+      "over_budget_outcome": "If mandatory safety instructions and current user input cannot fit the effective input and combined limits, return sanitized context_budget_exceeded without provider inference.",
+      "http_request_bytes_are_tokens": false
+    },
+    "context_budget_error": {
+      "error": {
+        "code": "context_budget_exceeded",
+        "message": "The request cannot be processed within the configured limits."
+      },
+      "request_id": "00000000-0000-4000-8000-000000000003"
+    }
+  },
+  "platformAuthorizationRecheck": {
+    "status": 200,
+    "auth": "synthetic auth context",
+    "request": {
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "lease_id": "00000000-0000-4000-8000-000000000004",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "purpose": "ai_chat",
+      "consent": [
+        {
+          "scope": "ai_chat",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "conversation_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "cycle_history_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "history_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "observation_ai",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "reminders",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "semantic_memory",
+          "revision": 1,
+          "policy_version": "v1"
+        }
+      ],
+      "delegation_jti": "00000000-0000-4000-8000-000000000002",
+      "subject": "00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "authorized": true,
+      "cancel_request": false,
+      "reason": "current",
+      "authorization_lease": {
+        "lease_id": "00000000-0000-4000-8000-000000000004",
+        "delegation_jti": "00000000-0000-4000-8000-000000000002",
+        "request_id": "00000000-0000-4000-8000-000000000003",
+        "subject": "00000000-0000-4000-8000-000000000001",
+        "conversation_id": "00000000-0000-4000-8000-000000000001",
+        "purpose": "ai_chat",
+        "consent": [
+          {
+            "scope": "ai_chat",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "conversation_retention",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "cycle_history_ai",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "history_retention",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "observation_ai",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "reminders",
+            "revision": 1,
+            "policy_version": "v1"
+          },
+          {
+            "scope": "semantic_memory",
+            "revision": 1,
+            "policy_version": "v1"
+          }
+        ],
+        "expires_at": "2030-03-10T00:00:30Z"
+      }
+    }
+  },
+  "platformConversationTurnAppend": {
+    "status": 201,
+    "auth": "synthetic auth context",
+    "path": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "request": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "expected_revision": 1,
+      "user_message": "Synthetic integration fixture only.",
+      "assistant_message": {
+        "conversation_id": "00000000-0000-4000-8000-000000000001",
+        "message_id": "00000000-0000-4000-8000-000000000001",
+        "reply": "Synthetic reply for the development fixture.",
+        "status": "mock",
+        "proposal": null,
+        "citations": []
+      }
+    },
+    "response": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "revision": 2,
+      "user_message_id": "00000000-0000-4000-8000-000000000008",
+      "assistant_message_id": "00000000-0000-4000-8000-000000000009"
+    }
+  },
+  "platformMemoryList": {
+    "status": 200,
+    "auth": "synthetic auth context",
+    "query": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "limit": 20
+    },
+    "response": {
+      "items": [
+        {
+          "memory_id": "00000000-0000-4000-8000-000000000005",
+          "conversation_id": "00000000-0000-4000-8000-000000000001",
+          "content": "Synthetic preference fixture.",
+          "revision": 1,
+          "provenance": "direct_user",
+          "expires_at": "2030-04-01T00:00:00Z"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "platformMemoryWrite": {
+    "status": 201,
+    "auth": "synthetic auth context",
+    "header": {
+      "Idempotency-Key": "synthetic-operation-0002"
+    },
+    "request": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic preference fixture.",
+      "provenance": "direct_user",
+      "user_confirmation_id": "00000000-0000-4000-8000-000000000010"
+    },
+    "response": {
+      "memory_id": "00000000-0000-4000-8000-000000000005",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic preference fixture.",
+      "revision": 1,
+      "provenance": "direct_user",
+      "expires_at": "2030-04-01T00:00:00Z"
+    }
+  },
+  "platformMemoryCorrect": {
+    "status": 200,
+    "auth": "synthetic auth context",
+    "path": {
+      "memory_id": "00000000-0000-4000-8000-000000000005"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-0003"
+    },
+    "request": {
+      "content": "Synthetic corrected preference.",
+      "expected_revision": 1
+    },
+    "response": {
+      "memory_id": "00000000-0000-4000-8000-000000000005",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "content": "Synthetic preference fixture.",
+      "revision": 1,
+      "provenance": "direct_user",
+      "expires_at": "2030-04-01T00:00:00Z"
+    }
+  },
+  "platformMemoryDelete": {
+    "status": 204,
+    "auth": "synthetic auth context",
+    "path": {
+      "memory_id": "00000000-0000-4000-8000-000000000005"
+    },
+    "header": {
+      "Idempotency-Key": "synthetic-operation-0004"
+    }
+  },
+  "platformPurge": {
+    "status": 202,
+    "auth": "synthetic auth context",
+    "header": {
+      "Idempotency-Key": "synthetic-operation-0005"
+    },
+    "request": {
+      "purge_id": "00000000-0000-4000-8000-000000000006",
+      "subject": "00000000-0000-4000-8000-000000000001",
+      "reason": "consent_withdrawn",
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "scopes": [
+        "semantic_memory"
+      ]
+    },
+    "response": {
+      "purge_id": "00000000-0000-4000-8000-000000000006",
+      "service": "ai",
+      "status": "complete",
+      "acknowledged_at": "2030-03-10T00:00:00Z"
+    }
+  },
+  "aiReminderPlan": {
+    "status": 200,
+    "auth": "synthetic auth context",
+    "request": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "kind": "follow_up",
+      "due_local": "2030-03-12T09:00:00",
+      "timezone": "Asia/Kolkata",
+      "opted_in": true,
+      "consent_revision": {
+        "scope": "reminders",
+        "revision": 1,
+        "policy_version": "v1"
+      },
+      "quiet_start": "22:00:00",
+      "quiet_end": "07:00:00",
+      "now_utc": "2030-03-10T00:00:00Z"
+    },
+    "response": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "status": "scheduled",
+      "reason": "eligible",
+      "original_due_utc": "2030-03-12T03:30:00Z",
+      "send_at_utc": "2030-03-12T03:30:00Z"
+    }
+  },
+  "platformReminderSchedule": {
+    "status": 202,
+    "auth": "synthetic auth context",
+    "header": {
+      "Idempotency-Key": "synthetic-operation-0006"
+    },
+    "request": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "plan": {
+        "occurrence_id": "00000000-0000-4000-8000-000000000007",
+        "status": "scheduled",
+        "reason": "eligible",
+        "original_due_utc": "2030-03-12T03:30:00Z",
+        "send_at_utc": "2030-03-12T03:30:00Z"
+      },
+      "consent_revision": {
+        "scope": "reminders",
+        "revision": 1,
+        "policy_version": "v1"
+      }
+    },
+    "response": {
+      "occurrence_id": "00000000-0000-4000-8000-000000000007",
+      "status": "accepted",
+      "scheduled_at_utc": "2030-03-10T00:00:00Z"
+    }
+  },
+  "platformConversationCreate": {
+    "status": 201,
+    "auth": "synthetic auth context",
+    "request": {
+      "request_id": "00000000-0000-4000-8000-000000000003",
+      "consent": [
+        {
+          "scope": "ai_chat",
+          "revision": 1,
+          "policy_version": "v1"
+        },
+        {
+          "scope": "conversation_retention",
+          "revision": 1,
+          "policy_version": "v1"
+        }
+      ]
+    },
+    "response": {
+      "conversation_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2030-03-01T00:00:00Z",
+      "expires_at": "2030-03-31T00:00:00Z",
+      "revision": 1
+    }
   }
 }
