@@ -250,8 +250,8 @@ class ContractFixturesTest(unittest.TestCase):
             30,
         )
         for path, methods in SPEC["paths"].items():
-            if path.startswith("/internal/v1/chat/conversations") or path.startswith(
-                "/internal/v1/memories"
+            if path.startswith(
+                ("/internal/v1/chat/conversations", "/internal/v1/memories")
             ):
                 for operation in methods.values():
                     self.assertEqual(
@@ -334,9 +334,7 @@ class ContractFixturesTest(unittest.TestCase):
             SPEC["x-shared-ai-integration-status"],
             "ratified-contract-only-runtime-inactive",
         )
-        self.assertEqual(
-            schemas["PurgeRequest"]["properties"]["scopes"]["maxItems"], 7
-        )
+        self.assertEqual(schemas["PurgeRequest"]["properties"]["scopes"]["maxItems"], 7)
         self.assertIn("24-hour", schemas["PurgeAcknowledgement"]["description"])
         self.assertIn("35 days", schemas["PurgeAcknowledgement"]["description"])
         self.assertIn(
