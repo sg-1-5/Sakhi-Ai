@@ -1949,6 +1949,34 @@ trusted delegation configuration is absent. Backend lease/context dependency
 checks, atomic conversation turn persistence, backend-owned memory and purge,
 and citation approval/recheck remain required before coordinated activation.
 The synthetic orchestration verification is component-level only.
+
+### Private mTLS transport and replay integration · 2026-12-29
+
+Configured the AI service for a local private-backend mTLS endpoint through
+`docker-compose.private.yml`. `RuntimeIntegrationSettings` now accepts trusted
+delegation public keys from a bounded PEM directory as well as the existing
+JSON setting. `BackendServiceClient` loads its CA and AI client key pair into
+an explicit `ssl.SSLContext` and rejects duplicate bearer values across the
+required operation scopes.
+
+The first actual HTTPS probe with HTTPX **0.29.0** failed when the client
+identity was passed with `cert=(certificate, key)`. The same request succeeded
+with an explicit SSL context. Updated the adapter and added regressions for
+that context path, unique scope tokens, and public-key directory validation.
+
+| Command/check | Actual result |
+|---|---|
+| AI focused integration/config tests in a disposable container | **17 passed**. |
+| Full AI pytest suite with PostgreSQL replay integration enabled against `sakhi_private_test` | **694 passed**. |
+| `python -m scripts.verify_private_mtls` inside the AI container | Valid cert/token accepted; wrong token **403**; missing and untrusted certificates rejected at TLS; plaintext with forged TLS headers rejected. |
+| Private lease resolution over mTLS | A nonexistent synthetic lease reached the handler and received its fail-closed **403**. |
+| PostgreSQL role/concurrency check from the AI container | Restricted role has `SELECT`, `INSERT`, `DELETE` only; **1 accepted, 15 replayed** across 16 concurrent uses of one synthetic JTI. |
+| `git diff --check` and changed Python source compilation | Passed. |
+
+No public chat or conversation API was added. The AI runtime remains mock-only
+and the public browser chat preview remains disconnected. Local certificates,
+private keys, scoped tokens and the replay password are Git-ignored and were
+not committed.
 # ADR-011 AI runtime adapter milestone — 2026-12-28
 
 Implemented AI-owned cross-service adapters on `feature/ai-runtime-integration`.

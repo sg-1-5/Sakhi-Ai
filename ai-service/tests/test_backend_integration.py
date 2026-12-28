@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import ssl
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -68,7 +69,7 @@ def test_service_config_requires_explicit_private_http_and_mtls_for_https():
         BackendServiceConfig(
             base_url="https://backend:8443",
             service_tokens={
-                scope: "synthetic-service-token-value-long-enough"
+                scope: f"synthetic-service-token-{scope.replace(':', '-')}-long-enough"
                 for scope in (
                     "authorization:lease",
                     "authorization:recheck",
@@ -85,7 +86,7 @@ def test_service_config_requires_explicit_private_http_and_mtls_for_https():
     config = BackendServiceConfig(
         base_url="http://backend:8000",
         service_tokens={
-            scope: "synthetic-service-token-value-long-enough"
+            scope: (f"synthetic-service-token-{scope.replace(':', '-')}-long-enough")
             for scope in (
                 "authorization:lease",
                 "authorization:recheck",
@@ -101,6 +102,85 @@ def test_service_config_requires_explicit_private_http_and_mtls_for_https():
         allow_private_http=True,
     )
     assert config.base_url == "http://backend:8000"
+
+
+def test_https_client_loads_ca_and_client_identity_into_ssl_context(monkeypatch):
+    scopes = (
+        "authorization:lease",
+        "authorization:recheck",
+        "chat:read",
+        "chat:write",
+        "context:read",
+        "memory:read",
+        "memory:write",
+        "purge:run",
+        "sources:validate",
+    )
+    config = BackendServiceConfig(
+        base_url="https://backend-private:8443",
+        service_tokens={
+            scope: f"synthetic-service-token-{scope.replace(':', '-')}-long-enough"
+            for scope in scopes
+        },
+        ca_bundle="/local/ca.crt",
+        client_certificate="/local/ai.crt",
+        client_key="/local/ai.key",
+    )
+    loaded: list[tuple[str, str]] = []
+
+    class FakeContext:
+        def load_cert_chain(self, *, certfile, keyfile):
+            loaded.append((certfile, keyfile))
+
+    context = FakeContext()
+    ca_paths = []
+
+    def create_context(*, cafile):
+        ca_paths.append(cafile)
+        return context
+
+    monkeypatch.setattr(ssl, "create_default_context", create_context)
+    captured = {}
+
+    class FakeClient:
+        def __init__(self):
+            self.headers = {}
+
+    def make_client(**kwargs):
+        captured.update(kwargs)
+        return FakeClient()
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+    client = BackendServiceClient(config)
+
+    assert isinstance(client, BackendServiceClient)
+    assert captured["verify"] is context
+    assert "cert" not in captured
+    assert ca_paths == ["/local/ca.crt"]
+    assert loaded == [("/local/ai.crt", "/local/ai.key")]
+
+
+def test_service_config_rejects_reused_scoped_credentials():
+    scopes = (
+        "authorization:lease",
+        "authorization:recheck",
+        "chat:read",
+        "chat:write",
+        "context:read",
+        "memory:read",
+        "memory:write",
+        "purge:run",
+        "sources:validate",
+    )
+    with pytest.raises(ValueError, match="separately scoped"):
+        BackendServiceConfig(
+            base_url="https://backend-private:8443",
+            service_tokens={
+                scope: "synthetic-service-token-long-enough" for scope in scopes
+            },
+            client_certificate="/local/ai.crt",
+            client_key="/local/ai.key",
+        )
 
 
 def test_recheck_posts_exact_sorted_consent_and_rejects_bad_lease_binding():

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import ssl
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, Protocol
@@ -840,9 +841,13 @@ class BackendServiceConfig(WireModel):
             "purge:run",
             "sources:validate",
         }
-        if set(self.service_tokens) != required_scopes or any(
-            not isinstance(token, str) or len(token) < 32
-            for token in self.service_tokens.values()
+        if (
+            set(self.service_tokens) != required_scopes
+            or any(
+                not isinstance(token, str) or len(token) < 32
+                for token in self.service_tokens.values()
+            )
+            or len(set(self.service_tokens.values())) != len(self.service_tokens)
         ):
             raise ValueError("Backend service tokens must be separately scoped.")
         return self
@@ -856,19 +861,21 @@ class BackendServiceClient:
     ) -> None:
         self._config = config
         if client is None:
-            verify: bool | str = config.ca_bundle or True
-            cert = (
-                (config.client_certificate, config.client_key)
-                if config.client_certificate is not None
-                and config.client_key is not None
-                else None
-            )
+            if config.client_certificate is not None and config.client_key is not None:
+                verify: bool | str | ssl.SSLContext = ssl.create_default_context(
+                    cafile=config.ca_bundle
+                )
+                verify.load_cert_chain(
+                    certfile=config.client_certificate,
+                    keyfile=config.client_key,
+                )
+            else:
+                verify = config.ca_bundle or True
             client = httpx.AsyncClient(
                 base_url=config.base_url.rstrip("/"),
                 headers={"Accept": "application/json"},
                 timeout=httpx.Timeout(config.timeout_seconds),
                 verify=verify,
-                cert=cert,
                 follow_redirects=False,
                 trust_env=False,
             )

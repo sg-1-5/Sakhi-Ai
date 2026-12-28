@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,31 +41,58 @@ class RuntimeIntegrationSettings(BaseModel):
 
     @classmethod
     def from_env(cls) -> RuntimeIntegrationSettings | None:
-        names = (
+        required_names = (
             "SAKHI_AI_REPLAY_DATABASE_URL",
-            "SAKHI_DELEGATION_PUBLIC_KEYS_JSON",
             "SAKHI_BACKEND_SERVICE_URL",
             "SAKHI_BACKEND_SERVICE_TOKENS_JSON",
         )
-        if not any(name in os.environ for name in names):
+        key_json = os.getenv("SAKHI_DELEGATION_PUBLIC_KEYS_JSON")
+        key_directory = os.getenv("SAKHI_DELEGATION_PUBLIC_KEYS_DIR")
+        integration_names = (
+            *required_names,
+            "SAKHI_DELEGATION_PUBLIC_KEYS_JSON",
+            "SAKHI_DELEGATION_PUBLIC_KEYS_DIR",
+        )
+        if not any(name in os.environ for name in integration_names):
             return None
-        missing = [name for name in names if not os.getenv(name)]
+        missing = [name for name in required_names if not os.getenv(name)]
+        if bool(key_json) == bool(key_directory):
+            missing.append("one delegation public-key source")
         if missing:
             raise ValueError("Incomplete AI runtime integration configuration.")
         try:
-            raw_keys = json.loads(
-                os.environ["SAKHI_DELEGATION_PUBLIC_KEYS_JSON"],
-                object_pairs_hook=_unique_json,
-            )
-            if not isinstance(raw_keys, dict) or not 1 <= len(raw_keys) <= 4:
-                raise ValueError
-            keys = {
-                kid: pem.replace("\\n", "\n").encode("ascii")
-                for kid, pem in raw_keys.items()
-                if isinstance(kid, str) and isinstance(pem, str)
-            }
-            if len(keys) != len(raw_keys):
-                raise ValueError
+            if key_json:
+                raw_keys = json.loads(key_json, object_pairs_hook=_unique_json)
+                if not isinstance(raw_keys, dict) or not 1 <= len(raw_keys) <= 4:
+                    raise ValueError
+                keys = {
+                    kid: pem.replace("\\n", "\n").encode("ascii")
+                    for kid, pem in raw_keys.items()
+                    if isinstance(kid, str) and isinstance(pem, str)
+                }
+                if len(keys) != len(raw_keys):
+                    raise ValueError
+            else:
+                key_path = Path(key_directory or "")
+                if key_path.is_symlink() or not key_path.is_dir():
+                    raise ValueError
+                files = sorted(key_path.glob("*.pem"))
+                if not 1 <= len(files) <= 4:
+                    raise ValueError
+                keys = {}
+                for path in files:
+                    if (
+                        path.is_symlink()
+                        or not path.is_file()
+                        or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", path.stem) is None
+                    ):
+                        raise ValueError
+                    if path.stat().st_size > 8192:
+                        raise ValueError
+                    pem = path.read_bytes()
+                    if not pem or len(pem) > 8192:
+                        raise ValueError
+                    keys[path.stem] = pem
             tokens = json.loads(
                 os.environ["SAKHI_BACKEND_SERVICE_TOKENS_JSON"],
                 object_pairs_hook=_unique_json,
@@ -92,7 +121,7 @@ class RuntimeIntegrationSettings(BaseModel):
                 delegation_public_keys=keys,
                 backend=backend,
             )
-        except (KeyError, TypeError, ValueError, UnicodeError):
+        except (KeyError, OSError, TypeError, ValueError, UnicodeError):
             raise ValueError("Invalid AI runtime integration configuration.") from None
 
     def build_delegation_verifier(self) -> DelegationVerifier:

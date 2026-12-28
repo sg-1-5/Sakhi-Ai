@@ -95,3 +95,91 @@ proxy and connect the browser to it. Only after those gates exist can the
 requested certificate-negative, lease, context, persistence and browser-flow
 network checks be performed. No AI-owned source defect was confirmed in this
 review, so no AI runtime behavior was changed.
+
+## Private service infrastructure implementation · 2026-12-29
+
+Person 2 explicitly agreed to the revised infrastructure ownership. Implemented
+the private listener, actual mTLS enforcement, local synthetic certificates,
+Compose overlay, service credentials, replay-role bootstrap, AI DSN wiring,
+and an AI-side HTTPS probe. The public backend and frontend implementation
+files were not changed.
+
+### Changed file boundary shared for Person 2 review
+
+- `backend/app/private_server.py` — new TLS-only entry point wrapping the
+  existing internal AI ASGI app; it derives `sakhi.mtls_verified` from the
+  server-owned HTTPS scheme, overwrites any pre-existing marker, and checks a
+  scoped service token on its private transport probe.
+- `backend/tests/test_private_server.py` — direct regression for trusted scope
+  derivation and forged-header/marker rejection.
+- `docker-compose.private.yml` — new opt-in integration overlay. Private
+  backend has no published host port and joins only internal DB/AI networks.
+- `infrastructure/postgres/provision-ai-replay-role.sh` — idempotent,
+  least-privilege role bootstrap; grants on the replay table still come from
+  migration `20261228_07`.
+- `scripts/setup-local-private-integration.sh`,
+  `infrastructure/mtls/README.md`, and `.gitignore` — local synthetic-only
+  certificates, keys, tokens, and replay password; generated private material
+  remains ignored and uncommitted.
+- AI-owned files: `ai-service/.dockerignore`, `ai-service/Dockerfile`,
+  `ai-service/app/backend_integration.py`,
+  `ai-service/app/integration_config.py`,
+  `ai-service/scripts/__init__.py`,
+  `ai-service/scripts/verify_private_mtls.py`,
+  `ai-service/tests/test_backend_integration.py`,
+  `ai-service/tests/test_integration_config.py`, and
+  `ai-service/AI_RUNTIME_INTEGRATION.md`.
+- `docs/BUILD_LOG_AI.md` and this integration log record the implementation
+  and actual results.
+
+`backend/app/internal_ai.py`, `backend/app/main.py`, backend chat/conversation
+handlers, frontend files, contracts, and decisions were not modified.
+
+### Actual verification
+
+The first unprivileged `docker info` attempt reported permission denied for
+`/var/run/docker.sock`. The authorized Docker invocation succeeded and reported
+Engine **29.9.2**, allowing actual Compose and HTTPS checks.
+
+Generated a local CA and client/server certificates under the Git-ignored
+`infrastructure/mtls/generated/`. OpenSSL verified the server and trusted AI
+client certificates and rejected the test certificate signed by another CA.
+The role bootstrap ran against new project `sakhi-private-infra-check` and a
+fresh disposable `sakhi_private_test` database. Migrations through
+`20261228_08` passed. Role verification showed only `SELECT`, `INSERT`, and
+`DELETE`; 16 concurrent reservations for one synthetic JTI produced one
+reservation and 15 replay results.
+
+The final Compose stack reached healthy status for PostgreSQL, public backend,
+private backend, AI service, and frontend. From the AI container, the real
+configured HTTPX client received **200** for a valid client certificate and
+the `authorization:lease` credential. A wrong scoped token received **403**;
+missing and untrusted certificates failed during TLS; plaintext HTTP with
+forged `X-Forwarded-Proto` and certificate-verification headers was rejected.
+A request to the private lease resolver with a nonexistent synthetic lease
+reached the handler and returned **403**. The private container had no host
+port binding. The same private transport path on the host-published public
+backend returned **404**.
+
+The first live HTTPX request exposed an AI-owned client defect: HTTPX 0.29.0 did
+not complete mutual TLS through `cert=(cert, key)`. Loading the client key and
+CA into an explicit `ssl.SSLContext` fixed the live request. Added regressions
+for SSL-context loading, distinct service tokens, and bounded public-key
+directory loading.
+
+| Command/check | Actual result |
+|---|---|
+| Full AI pytest suite, with live `TEST_REPLAY_DATABASE_URL` targeting the synthetic replay role | **694 passed**. |
+| Focused AI backend-integration/configuration tests | **17 passed**. |
+| Actual AI-to-private-backend HTTPS probe | Valid cert/token accepted; wrong token 403; no cert/untrusted cert rejected; forged plaintext headers rejected. |
+| Lease resolution over the private HTTPS listener | Nonexistent synthetic lease reached handler and was denied with **403**. |
+| PostgreSQL restricted-role/concurrency check | **1 accepted, 15 replayed**; no update or truncate privileges. |
+| Uvicorn/Compose stack startup | All five services healthy; private service has no host port mapping. |
+| Public backend `GET /_private/transport-check` | **404**. |
+| `docker compose ... config --quiet`, OpenSSL chain checks, shell syntax, changed-source compile, and `git diff --check` | Passed. |
+
+The only Docker failure was the initial sandbox socket denial; the escalated
+local verification succeeded. Conversation reads, atomic chat writes, the
+public chat proxy and the browser-to-AI path remain outside this infrastructure
+change and are still required for end-to-end chat acceptance. No deployment or
+real-user processing was performed.

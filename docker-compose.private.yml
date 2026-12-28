@@ -1,0 +1,120 @@
+name: sakhi-ai
+
+services:
+  postgres:
+    networks:
+      - backend-db
+
+  backend:
+    networks:
+      - default
+      - backend-db
+
+  backend-private:
+    build: ./backend
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.private_server:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8443"
+      - --no-proxy-headers
+      - --ssl-certfile
+      - /run/sakhi-mtls/backend-server.crt
+      - --ssl-keyfile
+      - /run/sakhi-mtls/backend-server.key
+      - --ssl-ca-certs
+      - /run/sakhi-mtls/ca.crt
+      - --ssl-cert-reqs
+      - "2"
+    group_add:
+      - ${LOCAL_MTLS_GROUP_ID:?Run scripts/setup-local-private-integration.sh}
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_RUNTIME_USER:?Set POSTGRES_RUNTIME_USER in .env}:${POSTGRES_RUNTIME_PASSWORD:?Set POSTGRES_RUNTIME_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?Set AUTH_SECRET_KEY in .env}
+      SYNTHETIC_AI_ENABLED: "true"
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      CONSENT_LOCK_TIMEOUT_SECONDS: ${CONSENT_LOCK_TIMEOUT_SECONDS:-5}
+      SAKHI_PLATFORM_SERVICE_TOKENS_JSON: ${SAKHI_PLATFORM_SERVICE_TOKENS_JSON:?Run scripts/setup-local-private-integration.sh}
+    volumes:
+      - ./infrastructure/mtls/generated/ca.crt:/run/sakhi-mtls/ca.crt:ro
+      - ./infrastructure/mtls/generated/backend-server.crt:/run/sakhi-mtls/backend-server.crt:ro
+      - ./infrastructure/mtls/generated/backend-server.key:/run/sakhi-mtls/backend-server.key:ro
+    expose:
+      - "8443"
+    networks:
+      - backend-db
+      - ai-private
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8443),timeout=2).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+
+  backend-migrate:
+    environment:
+      DATABASE_AI_REPLAY_ROLE: ${POSTGRES_AI_REPLAY_USER:?Run scripts/setup-local-private-integration.sh}
+    networks:
+      - backend-db
+
+  ai-replay-role:
+    image: postgres:16-alpine
+    profiles: ["integration"]
+    command: ["/bin/sh", "/scripts/provision-ai-replay-role.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      PGUSER: ${POSTGRES_ADMIN_USER:?Set POSTGRES_ADMIN_USER in .env}
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      AI_REPLAY_USER: ${POSTGRES_AI_REPLAY_USER:?Run scripts/setup-local-private-integration.sh}
+      AI_REPLAY_PASSWORD: ${POSTGRES_AI_REPLAY_PASSWORD:?Run scripts/setup-local-private-integration.sh}
+    volumes:
+      - ./infrastructure/postgres/provision-ai-replay-role.sh:/scripts/provision-ai-replay-role.sh:ro
+    networks:
+      - backend-db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-service:
+    group_add:
+      - ${LOCAL_MTLS_GROUP_ID:?Run scripts/setup-local-private-integration.sh}
+    environment:
+      SAKHI_AI_REPLAY_DATABASE_URL: postgresql://${POSTGRES_AI_REPLAY_USER:?Set POSTGRES_AI_REPLAY_USER}:${POSTGRES_AI_REPLAY_PASSWORD:?Run scripts/setup-local-private-integration.sh}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      SAKHI_DELEGATION_PUBLIC_KEYS_DIR: /run/sakhi-integration/delegation
+      SAKHI_BACKEND_SERVICE_URL: https://backend-private:8443
+      SAKHI_BACKEND_SERVICE_TOKENS_JSON: ${SAKHI_BACKEND_SERVICE_TOKENS_JSON:?Run scripts/setup-local-private-integration.sh}
+      SAKHI_BACKEND_CA_BUNDLE: /run/sakhi-mtls/ca.crt
+      SAKHI_BACKEND_CLIENT_CERT: /run/sakhi-mtls/ai-client.crt
+      SAKHI_BACKEND_CLIENT_KEY: /run/sakhi-mtls/ai-client.key
+      SAKHI_BACKEND_ALLOW_PRIVATE_HTTP: "0"
+      SAKHI_BACKEND_SERVICE_TIMEOUT_SECONDS: "2"
+    volumes:
+      - ./infrastructure/mtls/generated/ca.crt:/run/sakhi-mtls/ca.crt:ro
+      - ./infrastructure/mtls/generated/ai-client.crt:/run/sakhi-mtls/ai-client.crt:ro
+      - ./infrastructure/mtls/generated/ai-client.key:/run/sakhi-mtls/ai-client.key:ro
+      - ./infrastructure/mtls/generated/invalid-client.crt:/run/sakhi-mtls/invalid-client.crt:ro
+      - ./infrastructure/mtls/generated/invalid-client.key:/run/sakhi-mtls/invalid-client.key:ro
+      - ./infrastructure/mtls/generated/delegation:/run/sakhi-integration/delegation:ro
+    networks:
+      - default
+      - backend-db
+      - ai-private
+    depends_on:
+      backend-private:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+networks:
+  backend-db:
+    internal: true
+  ai-private:
+    internal: true
