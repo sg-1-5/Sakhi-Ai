@@ -11,10 +11,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node tests/api.test.mjs && node tests/calendar-analytics.test.mjs",
+    "test": "node tests/api.test.mjs && node tests/calendar-analytics.test.mjs && node tests/demo.test.mjs",
     "test:e2e": "node tests/dashboard.e2e.mjs",
     "test:calendar-e2e": "node tests/calendar.e2e.mjs",
     "test:expiry-e2e": "node tests/session-expiry.e2e.mjs",
+    "test:demo-e2e": "node tests/demo.e2e.mjs",
+    "test:observations-e2e": "node tests/observations.e2e.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

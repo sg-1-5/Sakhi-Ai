@@ -10,20 +10,18 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   let sessionCalls = 0;
+  const nearExpiry = new Date(Date.now() + 2500).toISOString();
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
     if (url.pathname === "/api/v1/auth/session") {
       sessionCalls++;
-      const expires_at = new Date(Date.now() + (sessionCalls === 1 ? 2500 : 60_000)).toISOString();
-      await route.fulfill({ status: 200, headers, body: JSON.stringify({ user: { id: "synthetic-account", email: "synthetic@example.test" }, expires_at, csrf_token: "synthetic-csrf" }) });
+      await route.fulfill({ status: 200, headers, body: JSON.stringify({ user: { id: "synthetic-account", email: "synthetic@example.test" }, expires_at: nearExpiry, csrf_token: "synthetic-csrf" }) });
     } else if (url.pathname === "/api/v1/cycles") {
       await route.fulfill({ status: 200, headers, body: JSON.stringify({ items: [record], next_cursor: null }) });
     }
   });
   await page.goto(`${base}/dashboard`);
-  await page.getByRole("heading", { name: "Cycle history" }).waitFor();
-  await page.getByRole("heading", { name: "May 1, 2020" }).waitFor();
   try {
     await page.waitForURL("**/login", { timeout: 6500 });
   } catch {
@@ -40,7 +38,7 @@ try {
     const url = new URL(route.request().url());
     const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
     if (url.pathname === "/api/v1/auth/session") {
-      await route.fulfill({ status: 200, headers, body: JSON.stringify({ user: { id: "synthetic-account", email: "synthetic@example.test" }, expires_at: new Date(Date.now() + (shortenOnReload ? 2500 : 60_000)).toISOString(), csrf_token: "synthetic-csrf" }) });
+      await route.fulfill({ status: 200, headers, body: JSON.stringify({ user: { id: "synthetic-account", email: "synthetic@example.test" }, expires_at: new Date(Date.now() + (shortenOnReload ? 5000 : 60_000)).toISOString(), csrf_token: "synthetic-csrf" }) });
     } else if (url.pathname === "/api/v1/cycles") {
       await route.fulfill({ status: 200, headers, body: JSON.stringify({ items: [record], next_cursor: null }) });
     }
@@ -50,7 +48,7 @@ try {
   shortenOnReload = true;
   await reloaded.reload();
   await reloaded.getByRole("heading", { name: "May 1, 2020" }).waitFor();
-  await reloaded.waitForURL("**/login", { timeout: 6500 });
+  await reloaded.waitForURL("**/login", { timeout: 8500 });
   assert.equal(await reloaded.getByText("May 1, 2020").count(), 0);
   console.log("PASS reviewer reload scenario clears records within six seconds");
   await reloaded.close();

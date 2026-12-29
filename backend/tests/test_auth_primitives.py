@@ -226,6 +226,77 @@ def test_history_access_log_redacts_query_string() -> None:
     assert "/api/v1/cycles HTTP/1.1" in record.getMessage()
 
 
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("/api/v1/periods?date=2020-01-01", "/api/v1/periods"),
+        (
+            "/api/v1/periods/123e4567-e89b-12d3-a456-426614174000",
+            "/api/v1/periods/{record}",
+        ),
+        (
+            "/api/v1/periods/123e4567-e89b-12d3-a456-426614174000/end?x=private",
+            "/api/v1/periods/{record}/end",
+        ),
+        ("/api/v1/periods/not-a-uuid?date=2020-01-01", "/api/v1/periods/{record}"),
+    ],
+)
+def test_period_access_log_redacts_record_identifier(
+    target: str, expected: str
+) -> None:
+    install_history_access_log_redaction()
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1", "PUT", target, "1.1", 200),
+        None,
+    )
+    for filter_ in logging.getLogger("uvicorn.access").filters:
+        filter_.filter(record)
+    assert record.args[2] == expected
+    assert "123e4567" not in record.getMessage()
+    assert "private" not in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("/api/v1/symptoms?from_date=2020-01-01&cursor=private", "/api/v1/symptoms"),
+        ("/api/v1/bleeding?through_date=2020-01-01", "/api/v1/bleeding"),
+        (
+            "/api/v1/symptoms/123e4567-e89b-12d3-a456-426614174000?x=private",
+            "/api/v1/symptoms/{record}",
+        ),
+        (
+            "/api/v1/bleeding/123e4567-e89b-12d3-a456-426614174000",
+            "/api/v1/bleeding/{record}",
+        ),
+    ],
+)
+def test_observation_access_log_redacts_query_and_record(
+    target: str, expected: str
+) -> None:
+    install_history_access_log_redaction()
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1", "GET", target, "1.1", 200),
+        None,
+    )
+    for filter_ in logging.getLogger("uvicorn.access").filters:
+        filter_.filter(record)
+    assert record.args[2] == expected
+    assert "123e4567" not in record.getMessage()
+    assert "private" not in record.getMessage()
+    assert "2020" not in record.getMessage()
+
+
 @pytest.mark.parametrize("pool_timeout", [False, True])
 @pytest.mark.parametrize("rollback_fails", [False, True])
 def test_cycle_history_database_failures_are_sanitized_and_release_session(
@@ -288,3 +359,41 @@ def test_authentication_database_failure_is_sanitized() -> None:
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["retry-after"] == "1"
     assert "private" not in response.body.decode()
+
+
+def test_observation_strict_window_and_timezone_validation() -> None:
+
+    from app.routes_observations import BleedingCorrection, BleedingInput, SymptomInput
+
+    base = {
+        "date": "2020-03-09",
+        "timezone": "America/New_York",
+        "overflow": False,
+        "window_start": "2020-03-09T09:00:00-04:00",
+        "observation_minutes": 60,
+        "window_complete": True,
+    }
+    accepted = BleedingInput.model_validate(base)
+    assert accepted.overflow is False and accepted.window_complete is True
+    assert (
+        SymptomInput.model_validate(
+            {"date": "2020-03-09", "timezone": "UTC", "kind": "pain", "severity": 0}
+        ).severity
+        == 0
+    )
+    for invalid in (
+        {**base, "window_start": "2020-03-09T09:00:00+00:00"},
+        {**base, "window_start": "2020-03-09T09:00:00"},
+        {**base, "window_complete": False},
+        {**base, "overflow": 0},
+        {**base, "overflow": None},
+        {**base, "date": 1583712000},
+        {**base, "date": "2020-02-30"},
+        {**base, "timezone": "Invalid/Nowhere"},
+        {**base, "product_change_count": 1, "product_type": "other"},
+    ):
+        with pytest.raises(ValidationError):
+            BleedingInput.model_validate(invalid)
+    for invalid in (True, "1", 1.5):
+        with pytest.raises(ValidationError):
+            BleedingCorrection.model_validate({**base, "expected_revision": invalid})

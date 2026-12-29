@@ -152,7 +152,7 @@ def get_authenticated_account(
     if row is None:
         raise HTTPException(status_code=401, detail="authentication_failed")
     session, account = row
-    if session.revoked_at is not None or session_expired(session) or not account.is_active:
+    if session.revoked_at is not None or session_expired(session) or not account.is_active or (settings.sakhi_demo_mode and account.email != "demo@example.test"):
         raise HTTPException(status_code=401, detail="authentication_failed")
     csrf_token = csrf_for_session(raw_token, settings)
     if not hmac.compare_digest(token_hash(csrf_token), session.csrf_token_hash):

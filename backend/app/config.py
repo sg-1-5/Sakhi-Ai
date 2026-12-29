@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     consent_lock_timeout_seconds: PositiveInt = 5
     auth_allowed_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
     environment: str = "development"
+    sakhi_demo_mode: bool = False
 
     @property
     def allowed_origins(self) -> set[str]:
@@ -91,6 +92,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_origin_configuration_is_safe(self) -> "Settings":
+        if self.sakhi_demo_mode and self.database_url.path != "/sakhi_synthetic_demo":
+            raise ValueError("demo requires its dedicated synthetic database")
         if self.environment == "production" and (
             not self.allowed_origins
             or any(not origin.startswith("https://") for origin in self.allowed_origins)

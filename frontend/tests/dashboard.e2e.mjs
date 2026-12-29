@@ -88,6 +88,19 @@ try {
     assert.equal(cookie.secure, false); // This test backend is local development only.
     await page.getByRole("heading", { name: "No records here yet" }).waitFor();
   });
+  await step("real session opens synthetic reminder and chat previews", async () => {
+    await page.getByRole("link", { name: /Reminders demo/ }).click();
+    await page.waitForURL("**/notifications");
+    await page.getByRole("heading", { name: "Reminder preferences" }).waitFor();
+    await page.getByRole("link", { name: /Chat demo/ }).click();
+    await page.waitForURL("**/chat");
+    await page.getByLabel("Your message").fill("What can this preview do?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByText(/I cannot review your records/).waitFor();
+    await page.getByRole("link", { name: /Dashboard/ }).click();
+    await page.waitForURL("**/dashboard");
+    await page.getByRole("heading", { name: "Cycle history" }).waitFor();
+  });
   await step("loading, empty and browser-storage states", async () => {
     await page.route("**/api/v1/cycles**", async route => {
       await new Promise(resolve => setTimeout(resolve, 350));
@@ -205,10 +218,10 @@ try {
     await page.getByText("8 on this page").waitFor();
     await page.getByText("Ongoing · end date not recorded").waitFor();
     await page.getByRole("button", { name: "Next →" }).click();
-    await page.getByText("Page 2").waitFor();
+    await page.getByRole("region", { name: "Period records" }).getByText("Page 2", { exact: true }).waitFor();
     await page.getByText("1 on this page").waitFor();
     await page.getByRole("button", { name: "← Previous" }).click();
-    await page.getByText("Page 1").waitFor();
+    await page.getByRole("region", { name: "Period records" }).getByText("Page 1", { exact: true }).waitFor();
     const storage = await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, cacheNames: await caches.keys() }));
     assert.deepEqual(storage, { local: 0, session: 0, cacheNames: [] });
   });

@@ -545,6 +545,40 @@ Inspected the final three Sprint 4D corrections and aligned the draft text and s
 
 ADR-010 and the product, retention, historical-link and purpose-specific AI consent decisions remain **unapproved**. This contract-only branch adds no backend endpoint, migration, real-data AI retrieval or direct AI database access. No push or PR merge was performed.
 
+## Sprint 2F persistence authorization check — 2026-12-23
+
+Fetched `origin/develop` and created the isolated `feature/platform-observation-persistence` worktree at `4c4e764` (the merged Sprint 2E contract PR #20). The active cycle-history checkout and its uncommitted files were left untouched. Inspected the merged OpenAPI contract, ADR-010, database design, existing models, migrations and restricted runtime grants.
+
+No Sprint 2E persistence semantics have been formally approved. ADR-010 still says **proposal only; joint contract review required** and explicitly does not approve implementation. `DATABASE_DESIGN.md` labels its observation migration **not approved**. The contract notes still defer count definitions, incomplete reporting windows, same-day occurrence ordering, historical period-link retention, notes and receipt privacy, and purpose-specific AI consent. In particular, implementing the required count-window constraints and period-deletion unlink behavior now would make product and retention choices that the decision record reserves for both developers. Stopped before adding models, a migration or tests for an unapproved schema. No source, shared contract, AI or frontend files were changed.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; `origin/develop` is `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | 4 passed, 0 failed, 0 skipped. |
+| `python -m ruff check app tests` from `backend/` | Passed. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed. |
+| `python -m ruff format --check app tests` from `backend/` | Failed on 6 pre-existing files; 12 were already formatted. No backend file was edited. |
+| `git diff --check` before this log entry | Passed. |
+| Restricted-role PostgreSQL tests and migration upgrade/downgrade | Not run: no approved observation schema or migration exists to verify. Existing development data was not touched. |
+
+Before implementation, both developers need to record the approved Sprint 2E storage semantics and amend ADR-010's proposal status. This includes the exact count and incomplete-window rules, period-deletion link retention, note and idempotent-receipt policy, and the boundary between canonical records and future AI processing. Product approval does not itself authorize AI access or a new consent purpose.
+
+## Sprint 2E joint-ratification preparation — 2026-12-23
+
+Rechecked `origin/develop` at `4c4e764` and read ADR-010, the database and API notes, merged OpenAPI schemas, synthetic fixtures, and contract tests. No exact joint approval of Sprint 2E count, incomplete-window, historical-link, notes, receipt-retention or AI-consent semantics is recorded. Prepared [the ratification review packet](OBSERVATION_RATIFICATION_PROPOSAL.md) with precise **candidate** rules, consequences and remaining decisions. ADR-010 remains proposal-only; the API and database notes link to the packet. No proposed rule was promoted into the normative OpenAPI contract or fixtures, and no endpoint, model, migration or AI access was added.
+
+| Check | Actual result |
+| --- | --- |
+| `git fetch origin develop --prune` | Passed; latest `origin/develop` remained `4c4e764`. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `python -m pytest -q tests/test_symptom_analytics.py -p no:cacheprovider` in `ai-service/` | **35 passed, 0 failed, 0 skipped**; compatibility check only, with no AI source changes. |
+| `python -m ruff check contracts/test_contract.py` and `python -m ruff format --check contracts/test_contract.py` | Passed; contract test file already formatted. |
+| `python -m ruff check app tests` and two-file analytics format check in `ai-service/` | Passed; both checked analytics files already formatted. |
+| `python -m json.tool` on OpenAPI and mocks | Both parsed successfully. |
+| `git diff --check` | Passed before this log update; final check follows. |
+
+The ratification packet is ready for both developers' review. It is not approval to build observation storage. The existing uncommitted cycle-history checkout and development databases were not touched. No commit, push or merge was made.
+
 ## Sprint 3A frontend dashboard foundation — 2026-12-23
 
 Fetched `origin/develop` at `4c4e764` and created isolated `feature/platform-dashboard`; the active cycle-history API checkout and observation worktrees were not changed. The existing frontend was a single landing page with no auth, dashboard, API client or tests. Inspected the merged register/login/session, period write and cycle-history routes and their OpenAPI operations before building the UI.
@@ -668,3 +702,195 @@ The final feature diff against `origin/develop` is limited to the Sprint 3B cale
 Before push, `origin/develop` advanced to `8dbbbf0` with PR #26's AI medical-knowledge governance changes. Merged it cleanly as `d23903d`; the feature-only diff still contains the same ten platform files and no AI-owned source. Rebuilt the isolated Compose stack from this final tree, reapplied Alembic in a fresh project volume, and confirmed revision `20261212_04`. PostgreSQL, backend, AI service and frontend were healthy; backend and AI health plus frontend `/`, `/login` and `/dashboard` returned HTTP 200.
 
 An initial Compose browser run through `127.0.0.1` could not hydrate the dashboard because Next development HMR blocked that origin. The second run through `localhost` reached 10 browser steps, then the near-future expiry case timed out: Next development mode fetched the session more than once, while the test shortened only the first response. Changed only the browser regression to assign the same fixed 2.5-second expiry to every intercepted session response. With `localhost` included in the isolated backend Origin configuration, `npm run test:e2e` passed **14 browser steps, 0 failed** against the final Compose stack. This includes registration, login, period mutations, pagination, expiry, logout, account isolation, accessibility and API no-store assertions. The production-build browser run and the focused five-case expiry suite had already passed. No production source change was needed for the development-server test setup. Removed only the isolated Compose project's containers, network, volume and synthetic env file after verification.
+
+## Platform MVP completion workspace audit - 2026-12-23
+
+Created isolated `feature/platform-mvp-completion` at `origin/develop` `8dbbbf0`; the original cycle-history checkout and all existing worktrees remained unchanged. The first fetch found that PR #28 merged Sprint 3B at `7f638bb` into `main` while `develop` remained at `8dbbbf0`. A later fetch confirmed corrective PR #29 merged the same calendar head into `develop` at `205fece`. This branch integrated `origin/develop`, preserving the incoming Sprint 3B implementation and its full build-log history. ADR-010 remains proposal only, so symptom/bleeding persistence and APIs are blocked pending explicit joint approval of product, retention, link and consent semantics. AI MVP PR #27 remains separate and unmerged. `PLATFORM_COMPLETION_PROGRESS.md` records milestones and exact resume steps. No database, notification transport, real-data AI route or deployment was enabled in this audit.
+
+## Sprint 3C and 3D synthetic frontend previews - 2026-12-23
+
+Added authenticated reminder and chat demonstration pages to the merged dashboard navigation. Both reuse the verified session, redirect on expiry or account switch, and keep preview state only in React memory. Reminder opt-in defaults off; preview types, IANA zone, quiet hours, read/unread and cancellation are local UI state with no scheduler or transport. Chat replies are fixed English, Hindi or Hinglish abstentions with no fabricated citations. No browser request reaches the AI service. AI-processing consent and real notification delivery remain disabled pending joint approval.
+
+| Check | Actual result |
+| --- | --- |
+| `npm test` | 26 passed: 11 API/client, 10 calendar and 5 preview unit tests; 0 failed, 0 skipped. |
+| `npm run typecheck`, `npm run lint` | Passed; final lint had 0 errors and 0 warnings. |
+| `npm run build` | Passed after the sandbox blocked Next's child TypeScript worker (`spawn EPERM`); the allowed rerun generated `/chat` and `/notifications` alongside existing routes. |
+| `npm run test:demo-e2e` against production Next | 6 browser steps passed, 0 failed: unauthenticated redirect, opt-in/cancellation, multilingual abstention/clear, mobile accessibility/storage, expiry and account switch. The sandbox first blocked Chrome launch; the allowed rerun passed. |
+| `npm run test:e2e` against isolated Compose | 15 browser steps passed, 0 failed, including synthetic registration/login, real-session navigation through both preview pages, period flows, CSRF/Origin, expiry, logout and account isolation. |
+| `npm run test:calendar-e2e` against isolated Compose | 9 passed, 0 failed after two test assertions were adjusted to allow Next development-mode duplicate initial requests while still bounding pages and requiring old-account cursor cancellation. |
+| `npm run test:expiry-e2e` against production Next | 5 passed, 0 failed. The initial fixed 2.5-second expiry could redirect before history rendered on this machine; the test now accepts that safe early redirect and separately verifies visible history is cleared after a bounded 5-second reload expiry. |
+
+The browser previews used synthetic responses only and automated WCAG A/AA checks at mobile width found no violations. Real notification delivery, actual AI chat, persistent preview preferences, external telemetry review and production HTTPS-cookie verification remain outside this milestone. The calendar and expiry browser assertions were test-only changes; their production components were preserved.
+
+## ADR-011 shared contract ratification - 2026-12-24
+
+Recorded Developer 1 and Developer 2's explicitly approved final resolutions, as supplied for this ratification. Ratified the contract-only purpose registry and separate consent scopes; 30-day absolute persistent conversation lifetime; conversation-retention consent; backend ownership and atomic turn/receipt persistence; shared PostgreSQL replay reservation under restricted credentials; authorization/dependency checks and withdrawal serialization; replay, deletion and tombstone semantics; 24-hour live-derivative purge target; proposed 35-day synthetic-MVP backup expiry; governed citations; private authenticated service communication; and backend-owned mock-only reminder scheduling. ADR-010 is unchanged. The active AI chat contract remains compatible and the new OpenAPI interfaces remain runtime-inactive. Synthetic integration is authorized only; real health-data processing, clinical use and public deployment are not authorized.
+
+The existing 32,768-byte body cap is retained. No exact model-token budget appears in the approved packet available in this checkout, so it remains an explicit open decision and is not guessed. Updated OpenAPI, fixtures, contract regressions, ADR-011 and memory design. No runtime implementation, database migration, commit, push, merge or deployment was performed.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed**. Includes active-contract compatibility, all seven consent scopes, unique vector scopes, delegated lease bindings, bounded context, new lifecycle/replay fixtures, ADR-010 rules and sanitized outcomes. |
+| JSON parse and `Draft202012Validator.check_schema` over `contracts/v1/openapi.json` | **Passed**; all 82 component schemas valid. `contracts/v1/mocks.json` parsed; operation fixtures validate in the focused suite. |
+| `git diff --check` | Passed; no whitespace errors. |
+| `ruff check contracts` / `ruff format --check contracts/test_contract.py` | Not run: Ruff is not installed in the available environment (`ruff: command not found`; `python -m ruff`: no module named `ruff`). |
+
+## ADR-011 synthetic-MVP token budget resolution - 2026-12-24
+
+Developer 1 and Developer 2's explicitly approved final resolution now sets **3,072 input**, **1,024 generated output**, and **4,096 combined** token ceilings, retaining the separate **32,768-byte** HTTP body cap. The effective budget is lowered for configured model input/output/context limits. Accounting includes rendered system instructions, current user input, memory, observations, retrieved evidence and provider-specific prompt overhead; it requires reliable model/revision-specific token accounting or a documented conservative bound. Mandatory safety instructions and current user input are preserved, optional context is reduced first, and an unfit mandatory prompt returns sanitized `context_budget_exceeded` without provider inference. ADR-011 no longer has an open token-budget item. Runtime remains unchanged.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed** after the token-budget fixture and error regression updates. |
+| OpenAPI component schema validation with `Draft202012Validator.check_schema` | **83 schemas valid**; OpenAPI and mocks JSON parsed. |
+| `git diff --check` | Passed; no whitespace errors. |
+
+## Sprint 4A platform privacy boundary - 2026-12-24
+
+Extended the existing Uvicorn access-log filter to replace period-record path identifiers with `{record}` and strip query strings from period collection and record URLs. The prior filter handled only cycle-history query strings. Five focused access-log cases passed after the final change; backend Ruff lint and changed-file formatting passed. The final complete restricted-role PostgreSQL backend suite passed **60 tests, 0 failed, 0 skipped**. The isolated Docker stack rejected an unsigned AI internal chat request with HTTP **401**, and the backend has no public `/api/v1/chat` route (HTTP **404**). No live AI path, signing key, consent scope or shared contract was added. Reverse-proxy, Next and APM telemetry remain deployment verification requirements.
+
+## Sprint 4B and 4C isolated integration and operations - 2026-12-24
+
+Used a new `sakhi_mvp_completion` Compose project, synthetic random credentials, `sakhi_mvp_test` database and loopback-only PostgreSQL port 15436. The database tests used distinct migration and restricted runtime roles and validated the disposable `_test` name. Alembic applied revisions through `20261212_04`. PostgreSQL, backend, frontend and AI containers all became healthy. Backend and AI `/health`, frontend `/`, `/login`, `/dashboard`, `/chat` and `/notifications` returned HTTP **200**; unauthenticated session returned **401**, and unsigned internal AI chat returned **401**. The frontend production build generated all routes. The frontend browser suites and contract results are recorded in the Sprint 3C/3D section above. `python -m unittest discover -s contracts -v` passed **4/4**; `python -m pip check` passed; Compose configuration passed. An initial unrestricted `pytest` collection encountered a sandbox-created unreadable cache directory; selecting the actual `tests/` directory resolved collection. A first test invocation with cursor-key environment variables incorrectly affected a configuration unit test (58 passed, 1 failed); removing those unrelated variables yielded 59 passed. After the last log-redaction case, Docker Desktop stopped the isolated database between sessions, causing a setup-only run with 29 host tests passing and 31 database errors. Restarted only that disposable PostgreSQL container and reran the complete suite: **60 passed, 0 failed, 0 skipped**. Removed only the `sakhi_mvp_completion` containers, network, volume and synthetic environment/override files after verification. These setup failures were not production defects.
+
+Added `LOCAL_DEMO.md` and `docs/PLATFORM_OPERATIONS.md` with PowerShell startup, migration order, synthetic demo steps, safe shutdown, secret/cursor-key handling, backup/restore and rollout gates. Current health endpoints are liveness only and the Compose frontend runs a development server. Production readiness, distributed rate limits, HTTPS proxy cookies, external telemetry redaction, backup restoration, clinical review and real AI authorization remain unverified or unapproved. No deployment was performed.
+
+## Platform MVP post-PR #27 integration verification - 2026-12-24
+
+After the user integrated `origin/develop` `f8a204b` (including PR #27), verified local branch `feature/platform-mvp-completion` at `774c37d`. `git diff origin/develop...HEAD` contains 19 intended platform and documentation files; no AI-owned or shared-contract file is in the feature diff. No implementation edits were needed.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m pytest -q tests -p no:cacheprovider --tb=short` with isolated PostgreSQL, migration role and restricted runtime role | **60 passed, 0 failed, 0 skipped**. |
+| `npm test` | **26 passed, 0 failed, 0 skipped**. |
+| `python -m unittest discover -s contracts -v` | **4 passed, 0 failed, 0 skipped**. |
+| `npm run typecheck`, `npm run lint`, `npm run build` | Passed. Production build generated `/chat`, `/notifications`, `/dashboard`, `/login`, `/register` and `/`. |
+| Backend Ruff lint and changed-file formatting, `python -m pip check`, Compose configuration, Git whitespace | Passed. |
+| Alembic and isolated `sakhi_mvp_final` Compose startup | Migrated to `20261212_04`. PostgreSQL, backend, frontend and merged AI service all healthy. Backend/AI `/health` and AI `/readyz` returned **200**; readiness reported `mode: mock`. Frontend `/`, `/dashboard`, `/chat`, `/notifications` returned **200**. Unsigned internal AI chat returned **401**. Backend has no readiness endpoint; its `/health` is liveness only. |
+| Authenticated browser suites | Dashboard **15**, calendar **9**, synthetic chat/reminder **6**, and production-build session-expiry **5** steps passed, 0 failed. Includes real registration/login, period mutations, account isolation, consent-independent previews and state clearing. |
+| Live backend access-log probe | Synthetic `PUT /api/v1/periods/<UUID>/end?note=synthetic` returned **401**; log displayed `/api/v1/periods/{record}/end` without the UUID or query. |
+
+The isolated project's containers, network, synthetic volume and temporary environment files were removed after verification. Other worktrees and development volumes were untouched. PR #27 is merged, but canonical observations and real-user AI processing still require the joint decisions listed in `PLATFORM_COMPLETION_PROGRESS.md`. No commit, push, merge or deployment was made during this verification.
+
+## PR #23 shared-contract ratification check - 2026-12-24
+
+Fetched `origin/develop` at `d7c48c5`; PR #27 head `fadff260` and PR #30 head `5422743` are ancestors. In the existing `feature/platform-observation-persistence` worktree, integrated develop with `git merge --no-commit --no-ff origin/develop`. The sole conflict was this build log: retained the PR #23 observation entries and the incoming platform MVP entries in chronological order. No merge commit was made; all other worktrees were preserved.
+
+Reconciled Person 1's PR #23 comments in [the observation decision record](OBSERVATION_RATIFICATION_PROPOSAL.md) and prepared [the separate shared integration proposal](SHARED_INTEGRATION_DECISION_PROPOSAL.md). After the initial review packet, the user supplied both developers' explicit joint approval of twelve observation rules. ADR-010 now marks **observation contract semantics ratified**. Updated OpenAPI and synthetic fixtures for complete anchored windows on counts/overflow, named-product replacement counts, minimal seven-day keyed receipts, and sanitized changed/deleted/deletion replay outcomes. Corrected four malformed date-filter descriptions. No endpoint, migration or live AI integration was added.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | 4 passed, 0 failed, 0 skipped after ratification changes. |
+| `python -m json.tool contracts/v1/openapi.json` and `python -m json.tool contracts/v1/mocks.json` | Both passed. |
+| `Draft202012Validator.check_schema` over OpenAPI component schemas | 48 component schemas valid. |
+| `python -m ruff check contracts` and `python -m ruff format --check contracts` | Both passed; 1 Python file already formatted. |
+| `git diff --check`, `git diff --cached --check`, `git diff --name-only --diff-filter=U` | No whitespace errors or unresolved conflicts. |
+
+The receipt expires 604800 seconds after transaction commit. Within that window, incompatible key reuse and changed-resource replay return sanitized 409; deleted-resource replay returns sanitized 410 `result_unavailable`; authorized deletion replay returns bodyless 204. After expiry, the key has no replay guarantee and a repeated creation can create a new record. Contract regressions cover the schema and declared outcomes; runtime, migration and PostgreSQL behavior remain untested because persistence is not implemented. Separate joint approval is still needed for purpose-specific AI consent, delegation, conversation/memory persistence, reminders, broader retention/erasure and any public integration errors. Existing development databases were not used.
+## Final observation integration — persistence checkpoint — 2026-12-24
+
+Created isolated `feature/platform-final-integration` from `origin/develop` `c8a9d90`, which includes merged PR #23 and ratified ADR-010. Added separate owner-scoped symptom and bleeding models, a seven-day minimal observation receipt table, explicit runtime grants, database constraints and optional same-owner period foreign keys. PostgreSQL `ON DELETE SET NULL (period_id)` preserves observation ownership and content when a period is deleted. No AI-owned files or shared contracts changed.
+
+The isolated `sakhi_obs_final` PostgreSQL 16 container uses synthetic credentials and a disposable `sakhi_observation_test` database. Alembic upgraded from an empty schema through `20261224_05`, downgraded to `20261212_04`, then reapplied `20261224_05`. `python -m pytest -q tests/test_database.py -k test_observation_ -p no:cacheprovider --tb=short` with distinct migration and restricted runtime roles: **2 passed, 31 deselected, 0 failed, 0 skipped**. Backend Ruff lint and Python compilation passed for the persistence files. These are phase-specific results; the complete suite and application behavior remain pending.
+
+## Final observation integration — authenticated API checkpoint — 2026-12-24
+
+Added session-owned symptom and bleeding create/list/detail/correct/delete routes. Synchronous SQLAlchemy work runs in FastAPI's worker thread. Inputs enforce strict dates, revisions and booleans, IANA offset consistency, complete anchored count/overflow windows, named-product replacement counts and optional same-owner period links. Owner-bound encrypted keyset cursors use the existing dedicated cursor key ring with a separate authenticated-data label. Mutation receipts store keyed request and current-state fingerprints plus minimal outcome metadata; no response snapshot. Transaction-scoped advisory locks, row locks, rollback and restricted-role tests cover concurrent replay, stale revisions and a retryable lock timeout.
+
+The final complete restricted-role backend command `python -m pytest -q tests -p no:cacheprovider --tb=short` passed **72 tests, 0 failed, 0 skipped**. Seven observation database tests and five focused host validation/access-log cases passed within that suite. The first complete run had **67 passed, 1 failed** because test-only cursor key environment variables changed an existing fail-closed configuration test; the rerun omitted those unrelated variables and passed. `python -m unittest discover -s contracts -v` passed **4/4**. Backend Ruff lint, changed-file Ruff formatting and `git diff --check` passed. The API has not yet been checked through the final Docker stack or browser frontend.
+
+
+## Final observation integration ? frontend checkpoint ? 2026-12-24
+
+Added authenticated symptom and bleeding forms and paginated owner-scoped history to the existing dashboard. Corrections use optimistic revisions; deletion uses If-Match. The UI distinguishes blank/unreported from explicit zero, false and unknown, requires complete anchored windows before count/overflow submission, and allows only explicit period linkage. Requests use the existing same-origin cookie and CSRF client, durable idempotency keys and cancellation on logout/session expiry. No observation data is stored in browser storage or sent to AI.
+
+`npm test`: **29 passed, 0 failed, 0 skipped** (14 API, 10 calendar, 5 preview). `npm run typecheck`, `npm run lint` and `npm run build` passed. The first optimized build was blocked by sandbox child-process `spawn EPERM`; the permitted rerun passed. Isolated `sakhi_obs_final` Compose built backend, frontend and AI mock images; PostgreSQL and all three services became healthy. The test fixture had reset the disposable schema, so Alembic was reapplied through `20261224_05` before browser acceptance. The first browser attempt at `127.0.0.1` was blocked by Next development-origin handling; `localhost` succeeded without weakening application configuration.
+
+Chrome suites against the isolated stack: new observation flow **8 steps passed** (registration/login, severity zero, correction, bleeding zero/false window, invalid count, deletion, mobile accessibility, cross-account 404); existing dashboard **15 passed**, calendar **9 passed**, expiry **5 passed**, and synthetic chat/reminder **6 passed**. An existing dashboard test initially used ambiguous `Page 1` text after the new history panel; scoping it to the period region resolved the test ambiguity. All observation HTTP responses inspected by the browser had `Cache-Control: no-store`. A count-only inspection of backend/frontend container logs found **0** observation UUID paths, query strings, synthetic emails, tested health dates or window payload keys. Proxy/APM telemetry remains unverified.
+
+
+## Final observation integration ? privacy, retention and final verification ? 2026-12-24
+
+Added `app.observation_retention` to prune expired minimal observation receipts in bounded batches with the restricted runtime role. The seven-day replay rule already rejected expired receipts; the command supplies physical cleanup for keys that are never reused. A disposable PostgreSQL regression inserted two expired and one unexpired synthetic receipt: batch size one deleted each expired row and preserved the live row. The command ran successfully against the isolated migrated database (`exit 0`). Daily scheduling is an operations requirement and has not been deployed. The runtime role correctly received `permission denied` when an inspection command attempted to read `alembic_version`; the migration role confirmed revision **`20261224_05`**. This expected permission boundary is not a migration failure.
+
+Final restricted-role backend command `python -m pytest -q tests -p no:cacheprovider --tb=short`: **73 passed, 0 failed, 0 skipped**. `python -m ruff check .` from `backend/` and changed-file `python -m ruff format --check` passed; `python -m pip check` found no broken requirements. `python -m unittest discover -s contracts -v`: **4 passed**. Frontend `npm test`: **29 passed**; TypeScript, ESLint and optimized Next build passed. Chrome acceptance against the final isolated stack: observations **8**, dashboard **15**, calendar **9**, near-future expiry **5**, synthetic chat/reminder preview **6** steps, all passing. A page-number selector in the existing dashboard browser test was scoped to the period panel after the observation panel introduced its own pagination.
+
+Compose configuration validated. The isolated stack's PostgreSQL, backend, frontend and merged AI containers were healthy. Alembic migrated the disposable schema from empty through `20261224_05` after the test fixture reset; earlier migration verification also downgraded to `20261212_04` and reapplied the new revision. Backend `/health`, AI `/health`, AI `/readyz`, frontend `/` and `/dashboard` returned **200**. AI readiness reported `mock`; unsigned `/internal/v1/chat/messages` returned **401**. The observation browser suite verified HTTP **404** for another account's record and `Cache-Control: no-store` on its observed API responses. Container log inspection printed aggregate pattern counts only: **0** observation UUID paths, observation query strings, synthetic emails, tested health dates or window payload keys. External reverse-proxy/APM redaction, production cookies, scheduled receipt pruning, real-user AI authorization and deployment remain unverified or unapproved. No AI-owned code or shared contract was modified.
+
+
+## PR #31 integrated observation compatibility verification - 2026-12-24
+
+At the start of this verification, `feature/platform-final-integration` was already clean at local merge commit `134a8ce`, with `origin/develop` `fb07079` (PR #31) as an ancestor. This verification did not create the merge, modify AI-owned code, change shared contracts, commit, push or deploy. PR #31 changes only shared contracts and integration documentation relative to prior develop `c8a9d90`. The four public symptom/bleeding OpenAPI paths and ten observation schemas compare unchanged; ADR-010's decision row is unchanged. ADR-011 is explicitly a proposal and does not authorize runtime interfaces or real-user AI processing. The feature-only diff against `origin/develop` remains platform code and documentation.
+
+| Check | Actual result |
+| --- | --- |
+| `python -m unittest discover -s contracts -v` | **5 passed, 0 failed**; includes the new draft integration-contract fixture test. |
+| `python -m pytest -q tests -p no:cacheprovider --tb=short` from `backend/` with distinct migration and restricted runtime roles on disposable `sakhi_observation_pr31_test` | **73 passed, 0 failed, 0 skipped**. |
+| `npm test` from `frontend/` | **29 passed, 0 failed, 0 skipped** (14 API, 10 calendar, 5 preview). |
+| `python -m ruff check .` and changed-file `python -m ruff format --check` from `backend/`; `git diff --check origin/develop...HEAD` | Passed. |
+| `docker compose ... config --quiet`; migration profile; `up -d --build --wait` | Passed. Disposable PostgreSQL, backend, frontend and merged AI containers healthy; Alembic revision **`20261224_05`**. |
+| Backend/AI `/health`, AI `/readyz`, frontend `/` and `/dashboard` | HTTP **200**; AI readiness mode **`mock`**. Unsigned AI `/internal/v1/chat/messages` returned **401**. Draft backend authorization-recheck and public chat routes returned **404**. |
+| `npm run test:observations-e2e` with Chrome and synthetic accounts | **8 passed, 0 failed**: registration/login, explicit zero/false, correction, complete-window validation, deletion, mobile accessibility and cross-account 404. |
+
+Only the new `sakhi_obs_pr31_check` Compose containers, network, synthetic volume, ignored `.env` and untracked override were removed. Existing development databases, containers and other worktrees were untouched. No confirmed integration regression was found. The build-log update remains uncommitted by request; hosted PR CI and production telemetry were not verified in this local check.
+
+
+## PR #32 review findings - 2026-12-24
+
+Added revision `20261224_06` and aligned the ORM check so a non-null replacement count requires a non-null named product. Restricted-runtime PostgreSQL regressions cover null, other, mixed, zero, positive and missing counts. The complete backend suite passed **80 tests, 0 failed, 0 skipped**; shared contracts passed **5 tests**. Fresh migration upgrade, downgrade to `20261224_05`, and reapplication passed on disposable `sakhi_review32` PostgreSQL. Backend Ruff, changed-file formatting, pip check and whitespace checks passed. The disposable container, volume and synthetic configuration were removed.
+
+A deterministic one-second transaction delay confirms the receipt timestamp is sampled before commit; expiry may occur early. ADR-010 requires exactly 604800 seconds after commit. No non-atomic post-commit write or contract change was introduced. Exact anchoring remains unresolved: jointly decide whether to retain the existing atomic transaction with a precisely defined pre-commit server timestamp, or approve and verify a database commit-timestamp mechanism and its operational guarantees. Until then this finding blocks acceptance.
+
+
+## Observation persistence hotfix verification - 2026-12-28
+
+Both developers explicitly approved amending ADR-010: observation receipt expiry is exactly 604800 seconds after a trusted server UTC timestamp sampled at the end of mutation processing immediately before the atomic commit; commit latency can shorten the post-commit replay window. Renamed the receipt timestamp to `recorded_at` through reversible migration `20261224_06`, retained atomic receipt and mutation persistence and fixed the nullable product-type CHECK in both migration and ORM. The earlier unresolved timestamp note above describes the state before this joint amendment.
+
+The complete restricted-runtime PostgreSQL suite passed **82 tests, 0 failed, 0 skipped**, including null/mixed/named product count checks, delayed commit, exact expiry boundary, rollback and concurrent duplicate requests. The first run reported **81 passed, 1 failed** from a test-only Python clock scoping error; after correction the full suite passed. Fresh upgrade, downgrade to `20261224_05` and reapplication succeeded. Shared contract tests passed **5/5**, JSON validation passed, backend and contract Ruff and changed-file formatting passed, pip check and Git whitespace passed. The isolated `sakhi_hotfix_test` database was used; the existing synthetic demo was preserved.
+
+
+## PR #34 review corrections - 2026-12-28
+
+Migration `20261224_06` now creates its replacement-product check `NOT VALID`: legacy observations with a count and missing product remain unchanged, while inserts and updates are constrained. An isolated migration regression inserted a legacy incompatible row at revision 05, upgraded to 06, confirmed the row and count were preserved and verified a restricted runtime update is rejected. Remediation requires a separate joint decision; the database design documents private inventory and later explicit constraint validation.
+
+Receipt creation now computes the keyed state fingerprint first, flushes the mutation, and executes a single PostgreSQL insert using `clock_timestamp()` materialized once for both the recorded timestamp and 604800-second expiry. Commit follows immediately, with the mutation and receipt in the same transaction. A delayed-flush regression verifies the recorded timestamp follows the delayed mutation flush; existing delayed-commit, exact expiry, rollback and concurrency regressions remain.
+
+Disposable restricted-role backend suite: **84 passed, 0 failed, 0 skipped**. The first run had **83 passed, 1 failed** due to recursion in the new test's flush hook; fixed the test and reran the full suite. Fresh upgrade, downgrade to revision 05 and reapplication passed.
+
+
+## Deployment preparation - 2026-12-28
+
+Prepared a separate synthetic tester Compose configuration and Linux runbook based on `origin/develop` `2e3ce2f`. Only Caddy publishes host ports; frontend, backend, PostgreSQL and mock AI use private networks. Caddy requires tester basic authentication and blocks public registration. The backend uses production Secure cookies and an explicit HTTPS origin; the frontend uses a production Next build with the backend rewrite fixed at build time. The AI service is isolated, and reminder/chat remain previews. This preparation does not authorize deployment or real health data.
+
+Using synthetic credentials, `docker compose ... config --quiet` passed; rendered configuration showed only proxy ports and internal app/data/AI networks. Caddy config validation passed with a generated synthetic hash (an initial intentionally invalid placeholder hash failed as expected). Production frontend image built and its rewrite was verified as `http://backend:8000`. An isolated no-public-port rehearsal applied migrations through `20261224_05` and PostgreSQL, backend, frontend and AI became healthy. Synthetic account registration succeeded; initial period seeding failed with 401 because Secure cookies were not sent over internal HTTP. After explicitly forwarding the container-local session cookie, login and three synthetic period writes succeeded. Linux shell syntax and `git diff --check` passed. The rehearsal containers and volumes were removed.
+
+Not verified: live HTTPS/ACME, public proxy access control and registration bypass resistance, complete clean-seed rerun, backup restoration, external proxy/APM log redaction and production security review. The application cannot enforce that tester-entered content is synthetic; this remains a deployment blocker. The observation hotfix is not in the develop base. No paid infrastructure or deployment was created.
+
+
+## Restricted synthetic demonstration mode - 2026-12-28
+
+Added backend demo-mode enforcement: only `demo@example.test` may authenticate; the session dependency also rejects other accounts; registration and all writes except sign-in and sign-out return sanitized 403 before request-body parsing. Demo mode requires the dedicated `sakhi_synthetic_demo` database and is disabled by default for normal development. A one-off command provisions one fixed synthetic account, three fixed periods and one fixed symptom only into an empty account table. The production dashboard hides editing and preview chat controls and displays a synthetic-only notice; the proxy blocks registration, chat and notification pages. No AI-owned code or shared contract changed.
+
+Backend Ruff and **7 focused tests passed**; pip check passed. The production frontend built and the isolated PostgreSQL, backend, frontend, AI and Caddy containers became healthy. Through an HTTPS proxy bound to loopback with a local test certificate, unauthenticated access returned **401**, authenticated page **200** with notice, public registration **403**, foreign account login **401**, demo login **200**, fixed history contained **3** periods, and period/symptom/bleeding/chat writes and the chat page returned **403**. A PostgreSQL custom-format backup restored into a separate disposable database; restored counts were **1 account, 3 periods, 1 symptom**. This validates the dump/restore approach, not offsite encryption or production restoration. Existing demo resources were not deliberately touched. Live public TLS, external telemetry, authorization credential operations and independent security review remain deployment gates.
+
+Shared contract tests passed **5/5**. Unauthenticated cycle history returned 401 and authenticated logout returned 204 through the local proxy. The existing demo configuration was not changed.
+
+
+## PR #35 restore workflow correction - 2026-12-28
+
+Added `deployment/restore.sh` and documented a separate-project restore workflow. The script validates a trusted custom-format dump, creates only a new explicitly named `_restore` database, refuses the ordinary deployment project and existing targets, and runs `pg_restore --exit-on-error --no-owner` without dropping databases. Operators must verify grants, ownership, migration access and data before any cutover; failure can leave a partial new database.
+
+In disposable Compose project `sakhi_restore_review`, the script restored a synthetic fixture and a migrated Sakhi schema to separate new databases; the full restore contained Alembic revision `20261224_05` and the synthetic row. Repeating the first restore returned exit 1 because the target already existed; source and restored rows both remained intact. Initial script execution found and fixed a shell quote error. The first migration attempt failed because the test-only table was owned by the admin rather than migration role; after correcting that temporary table's owner, migration and full-schema restore passed. Git Bash syntax and `git diff --check` passed. Existing development and demo databases were not used. No production cutover, encryption verification or application-level restored-database acceptance was performed.
+
+
+## Deployment branch develop integration - 2026-12-28
+
+Integrated `origin/develop` `2b94155` locally, retaining the PR #33 ADR-011 and PR #34 observation history together with all deployment, restricted-demo and restore entries. Updated the deployment runbook to reflect that the observation hotfix is now merged. Shared contract tests passed **5/5**, demo-mode backend tests **7/7**, backend and contract Ruff passed, and Git whitespace checks passed. PostgreSQL integration and full-stack deployment rehearsal were not repeated for this documentation conflict resolution.
+
+
+## PR #35 backend CI reproduction - 2026-12-28
+
+After merging develop, the GitHub summary reported failing backend and backend-database jobs; individual hosted logs were not available in this environment. Reproduced a likely common cause locally: with `DATABASE_URL` absent, demo middleware loaded full settings on every request and the health and validation tests returned 503 (2 failed, 7 passed in the focused reproduction). The middleware now parses the demo switch independently, validates full settings when demo mode is enabled, and returns sanitized 503 on an invalid switch or invalid enabled-demo configuration.
+
+With the CI-style environment and no global DATABASE_URL, `python -m pytest -q -p no:cacheprovider --tb=short` passed **43 tests, 0 failed, 50 skipped** (PostgreSQL tests intentionally not configured). A disposable restricted-role PostgreSQL run of `tests/test_database.py` with no global DATABASE_URL passed **50 tests, 0 failed, 0 skipped**. Shared contracts passed **5/5**; backend and contract Ruff and Git whitespace passed. No hosted CI result has been verified for these uncommitted changes.
