@@ -1,0 +1,18 @@
+{
+    auto_https off
+    admin off
+}
+
+:{$PORT} {
+    handle /health {
+        respond 200
+    }
+    handle {
+        basic_auth {
+            {$DEMO_BASIC_USER} {$DEMO_BASIC_HASH}
+        }
+        @blocked path /register /api/v1/auth/register /internal /internal/* /api/v1/internal /api/v1/internal/* /api/v1/chat/* /docs /redoc /openapi.json /notifications
+        respond @blocked 403
+        reverse_proxy 127.0.0.1:3000
+    }
+}

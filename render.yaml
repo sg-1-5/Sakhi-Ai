@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: sakhi-synthetic-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      # Provision a separate least-privilege role; never use the database owner here.
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET_KEY
+        sync: false
+      - key: AUTH_ALLOWED_ORIGINS
+        sync: false
+      - key: CYCLE_HISTORY_CURSOR_KEYS_JSON
+        sync: false
+      - key: CYCLE_HISTORY_ACTIVE_KEY_ID
+        sync: false
+      - key: DEMO_BASIC_USER
+        sync: false
+      - key: DEMO_BASIC_HASH
+        sync: false
+databases:
+  - name: sakhi-synthetic-db
+    databaseName: sakhi_synthetic_demo
+    plan: free
+    postgresMajorVersion: '16'
+    ipAllowList: []

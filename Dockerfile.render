@@ -1,0 +1,29 @@
+FROM node:22-bookworm-slim AS frontend-build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_SAKHI_DEMO_MODE=true BACKEND_INTERNAL_URL=http://127.0.0.1:8000
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/app ./app
+COPY frontend/lib ./lib
+COPY frontend/tsconfig.json frontend/postcss.config.mjs frontend/next.config.ts frontend/eslint.config.mjs ./
+RUN npm run lint && npm run build && npm prune --omit=dev
+
+FROM caddy:2.10-alpine AS caddy
+FROM node:22-bookworm-slim AS node
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production \
+    BACKEND_INTERNAL_URL=http://127.0.0.1:8000 SAKHI_DEMO_MODE=true ENVIRONMENT=production \
+    AUTH_PASSWORD_MAX_CONCURRENCY=1 NODE_OPTIONS=--max-old-space-size=192 \
+    HOME=/tmp XDG_DATA_HOME=/tmp/caddy-data XDG_CONFIG_HOME=/tmp/caddy-config
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
+WORKDIR /app/backend
+COPY backend/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/app ./app
+COPY --from=frontend-build /app /app/frontend
+COPY deployment/render/Caddyfile /app/Caddyfile
+COPY deployment/render/start.sh /app/start.sh
+RUN chmod 755 /app/start.sh && useradd --no-create-home --uid 10001 app
+USER app
+CMD ["/bin/bash", "/app/start.sh"]
