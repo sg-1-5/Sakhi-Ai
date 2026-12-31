@@ -24,6 +24,7 @@ COPY backend/app ./app
 COPY --from=frontend-build /app /app/frontend
 COPY deployment/render/Caddyfile /app/Caddyfile
 COPY deployment/render/start.sh /app/start.sh
+COPY deployment/render/proxy_preflight.py /app/proxy_preflight.py
 RUN chmod 755 /app/start.sh && useradd --no-create-home --uid 10001 app
 USER app
 CMD ["/bin/bash", "/app/start.sh"]
