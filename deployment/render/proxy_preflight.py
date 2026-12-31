@@ -10,12 +10,14 @@ from pathlib import Path
 CADDY_BINARY = "/usr/local/bin/caddy"
 
 
-def input_error(env):
+def input_error(env, *, tester_auth=True):
     port = env.get("PORT", "")
     if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
         return "port_invalid"
     if int(port) in {3000, 8000}:
         return "port_conflicts_with_local_listener"
+    if not tester_auth:
+        return None
     if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", env.get("DEMO_BASIC_USER", "")):
         return "tester_username_invalid"
     hashed = env.get("DEMO_BASIC_HASH", "")
@@ -42,7 +44,7 @@ def caddy_error(output):
 
 
 def validate(env, config=Path("/app/Caddyfile")):
-    error = input_error(env)
+    error = input_error(env, tester_auth=config != Path("/app/Caddyfile.public"))
     if error:
         return error
     try:
@@ -113,7 +115,8 @@ def validate(env, config=Path("/app/Caddyfile")):
 
 
 def main():
-    error = validate(dict(os.environ))
+    config = Path(sys.argv[1]) if len(sys.argv) == 2 else Path("/app/Caddyfile")
+    error = validate(dict(os.environ), config)
     print(
         f"startup component=proxy status={error or 'configuration_valid'}",
         file=sys.stderr,

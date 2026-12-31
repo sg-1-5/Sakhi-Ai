@@ -7,6 +7,8 @@ import {
   correctObservation, createObservation, deleteObservation, observationHistory,
 } from "../../lib/api";
 
+import { publicPrototype, sampleStarts } from "../../lib/prototype";
+
 type RecordInput = SymptomInput | BleedingInput;
 type RecordItem = Observation<RecordInput>;
 type Draft = {
@@ -67,6 +69,7 @@ function draftFromItem(item: RecordItem): Draft {
 export default function Observations({ session, periods, onUnauthorized }: {
   session: Session; periods: Period[]; onUnauthorized: () => void;
 }) {
+  const [example, setExample] = useState("simple");
   const [kind, setKind] = useState<ObservationKind>("symptoms");
   const [draft, setDraft] = useState<Draft>(blank);
   const [editing, setEditing] = useState<RecordItem | null>(null);
@@ -123,24 +126,35 @@ export default function Observations({ session, periods, onUnauthorized }: {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const needsWindow = kind === "bleeding" && (draft.overflow !== "" || draft.leakage !== "" || draft.changes !== "");
-    if (needsWindow && (!draft.windowStart || !draft.minutes || draft.complete !== "true")) {
+    const sample: Draft = {
+      ...blank(), date: draft.date, periodId: draft.periodId, timezone: "UTC",
+      ...(kind === "symptoms" ? {
+        symptomKind: example === "simple" ? "cramps" : "fatigue",
+        severity: example === "simple" ? "3" : "0",
+      } : example === "simple" ? { flow: "light" } : {
+        flow: "moderate", overflow: "false", leakage: "0", product: "pad", changes: "1",
+        windowStart: `${draft.date}T09:00:00Z`, minutes: "60", complete: "true",
+      }),
+    };
+    const inputDraft = publicPrototype ? sample : draft;
+    const needsWindow = kind === "bleeding" && (inputDraft.overflow !== "" || inputDraft.leakage !== "" || inputDraft.changes !== "");
+    if (needsWindow && (!inputDraft.windowStart || !inputDraft.minutes || inputDraft.complete !== "true")) {
       setError("Counts and overflow need a complete observation window with a start time and duration.");
       return;
     }
-    if (kind === "bleeding" && !draft.flow && !needsWindow) {
+    if (kind === "bleeding" && !inputDraft.flow && !needsWindow) {
       setError("Choose at least one bleeding observation."); return;
     }
-    if (draft.changes !== "" && (!draft.product || draft.product === "other")) {
+    if (inputDraft.changes !== "" && (!inputDraft.product || inputDraft.product === "other")) {
       setError("Choose a named product type for replacement counts."); return;
     }
-    const identity = editing ? `${kind}:${editing.id}:${editing.revision}` : `${kind}:create:${JSON.stringify(draft)}`;
+    const identity = editing ? `${kind}:${editing.id}:${editing.revision}` : `${kind}:create:${JSON.stringify(inputDraft)}`;
     const key = keys.current.get(identity) ?? crypto.randomUUID();
     keys.current.set(identity, key);
     const controller = new AbortController(); mutation.current = controller;
     setBusy(true); setError(""); setNotice("");
     try {
-      const input = inputFromDraft(kind, draft);
+      const input = inputFromDraft(kind, inputDraft);
       if (editing) await correctObservation(kind, editing, input, session.csrf_token, key, controller.signal);
       else await createObservation(kind, input, session.csrf_token, key, controller.signal);
       if (!active.current || controller.signal.aborted) return;
@@ -215,10 +229,10 @@ export default function Observations({ session, periods, onUnauthorized }: {
     <div className="observations-grid">
       {!demoMode && <form className="observation-form" onSubmit={save}>
         <h3>{editing ? "Correct observation" : "New observation"}</h3>
-        <label htmlFor="observation-date">Observation date</label><input id="observation-date" type="date" required value={draft.date} onChange={event => setField("date", event.target.value)} />
-        <label htmlFor="observation-zone">IANA time zone</label><input id="observation-zone" required maxLength={64} value={draft.timezone} onChange={event => setField("timezone", event.target.value)} />
+        <label htmlFor="observation-date">Observation date</label>{publicPrototype ? <select id="observation-date" required value={draft.date} onChange={event => setField("date", event.target.value)}><option value="">Select a fictional date</option>{sampleStarts.map(date => <option key={date}>{date}</option>)}</select> : <input id="observation-date" type="date" required value={draft.date} onChange={event => setField("date", event.target.value)} />}
+        {!publicPrototype && <><label htmlFor="observation-zone">IANA time zone</label><input id="observation-zone" required maxLength={64} value={draft.timezone} onChange={event => setField("timezone", event.target.value)} /></>}
         <label htmlFor="observation-period">Related period (optional)</label><select id="observation-period" value={draft.periodId} onChange={event => setField("periodId", event.target.value)}><option value="">No period link</option>{draft.periodId && !periods.some(period => period.id === draft.periodId) && <option value={draft.periodId}>Previously linked period</option>}{periods.map(period => <option key={period.id} value={period.id}>{display(period.start_date)}{period.end_date ? ` to ${display(period.end_date)}` : " (ongoing)"}</option>)}</select>
-        {kind === "symptoms" ? <>
+        {publicPrototype ? <><label htmlFor="observation-example">Fictional example</label><select id="observation-example" value={example} onChange={event => setExample(event.target.value)}><option value="simple">{kind === "symptoms" ? "Cramps, severity 3" : "Light flow"}</option><option value="detailed">{kind === "symptoms" ? "Fatigue, severity 0" : "Moderate flow, one pad replacement"}</option></select></> : kind === "symptoms" ? <>
           <label htmlFor="symptom-kind">Symptom kind</label><select id="symptom-kind" value={draft.symptomKind} onChange={event => setField("symptomKind", event.target.value)}><option value="cramps">Cramps</option><option value="pain">Pain</option><option value="mood">Mood</option><option value="fatigue">Fatigue</option><option value="other">Other</option></select>
           <label htmlFor="symptom-severity">Subjective severity (optional)</label><select id="symptom-severity" value={draft.severity} onChange={event => setField("severity", event.target.value)}><option value="">Unreported</option>{Array.from({ length: 11 }, (_, value) => <option key={value} value={value}>{value}</option>)}</select><p className="field-help">0 means you explicitly reported none. This is your own rating, not a clinical score.</p>
         </> : <>

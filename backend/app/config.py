@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     auth_allowed_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
     environment: str = "development"
     sakhi_demo_mode: bool = False
+    sakhi_public_prototype: bool = False
 
     @property
     def allowed_origins(self) -> set[str]:
@@ -92,6 +93,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_origin_configuration_is_safe(self) -> "Settings":
+        if self.sakhi_public_prototype and (
+            self.sakhi_demo_mode
+            or self.environment != "production"
+            or self.database_url.path != "/sakhi_public_prototype"
+        ):
+            raise ValueError(
+                "public prototype requires its dedicated production database"
+            )
         if self.sakhi_demo_mode and self.database_url.path != "/sakhi_synthetic_demo":
             raise ValueError("demo requires its dedicated synthetic database")
         if self.environment == "production" and (
