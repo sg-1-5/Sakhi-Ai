@@ -13,16 +13,17 @@ cd /app/frontend
 node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000 & frontend=$!
 cleanup() { kill "$backend" "$frontend" "${proxy:-}" 2>/dev/null || true; wait || true; }
 trap cleanup EXIT TERM INT
-ready=false
-for _ in {1..60}; do
-    kill -0 "$backend" "$frontend" 2>/dev/null || exit 1
-    if python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=1).close(); urlopen('http://127.0.0.1:3000/', timeout=1).close()" 2>/dev/null; then
-        ready=true
-        break
-    fi
-    sleep 1
-done
-"$ready" || exit 1
+if ! caddy validate --config /app/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+    echo 'startup component=proxy status=configuration_invalid' >&2
+    exit 1
+fi
 caddy run --config /app/Caddyfile --adapter caddyfile & proxy=$!
-wait -n "$backend" "$frontend" "$proxy"
+echo 'startup component=proxy status=starting'
+wait -n "$backend" "$frontend" "$proxy" || true
+for component in backend frontend proxy; do
+    pid="${!component}"
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "startup component=$component status=process_exited" >&2
+    fi
+done
 exit 1
