@@ -1,11 +1,21 @@
 {
     auto_https off
     admin off
+    log default {
+        format filter {
+            wrap json
+            fields {
+                request delete
+            }
+        }
+    }
 }
 
 :{$PORT} {
+    bind 0.0.0.0
     handle /health {
-        respond 200
+        rewrite * /ready
+        reverse_proxy 127.0.0.1:8000
     }
     handle {
         basic_auth {

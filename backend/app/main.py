@@ -11,6 +11,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.access_log import install_history_access_log_redaction
 from app.config import SettingsConfigurationError, get_settings
+from app.readiness import readiness
 from app.routes_auth import router as auth_router
 from app.routes_consents import router as consents_router
 from app.routes_cycle_history import router as cycle_history_router
@@ -24,6 +25,7 @@ app.include_router(consents_router)
 app.include_router(cycle_history_router)
 app.include_router(periods_router)
 app.include_router(observations_router)
+app.add_api_route("/ready", readiness, methods=["GET"], include_in_schema=False)
 
 
 @app.middleware("http")
