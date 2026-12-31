@@ -16,7 +16,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 NEXT_TELEMETRY_DISABLED=1 NODE_
     AUTH_PASSWORD_MAX_CONCURRENCY=1 NODE_OPTIONS=--max-old-space-size=192 \
     HOME=/tmp XDG_DATA_HOME=/tmp/caddy-data XDG_CONFIG_HOME=/tmp/caddy-config
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
+# Install a fresh inode: the upstream binary has CAP_NET_BIND_SERVICE, which
+# prevents exec under capability-restricted hosts. Our public port is unprivileged.
+COPY --from=caddy /usr/bin/caddy /tmp/caddy-source
+RUN install -m 0755 /tmp/caddy-source /usr/local/bin/caddy && rm /tmp/caddy-source
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
@@ -27,4 +30,5 @@ COPY deployment/render/start.sh /app/start.sh
 COPY deployment/render/proxy_preflight.py /app/proxy_preflight.py
 RUN chmod 755 /app/start.sh && useradd --no-create-home --uid 10001 app
 USER app
+RUN /usr/local/bin/caddy version && python -c "import os; assert 'security.capability' not in os.listxattr('/usr/local/bin/caddy')"
 CMD ["/bin/bash", "/app/start.sh"]

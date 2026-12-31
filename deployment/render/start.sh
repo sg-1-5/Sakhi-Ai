@@ -13,7 +13,7 @@ cd /app/frontend
 node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000 & frontend=$!
 cleanup() { kill "$backend" "$frontend" "${proxy:-}" 2>/dev/null || true; wait || true; }
 trap cleanup EXIT TERM INT
-caddy run --config /app/Caddyfile --adapter caddyfile & proxy=$!
+/usr/local/bin/caddy run --config /app/Caddyfile --adapter caddyfile & proxy=$!
 echo 'startup component=proxy status=starting'
 wait -n "$backend" "$frontend" "$proxy" || true
 for component in backend frontend proxy; do

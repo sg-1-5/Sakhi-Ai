@@ -75,6 +75,7 @@ def test_valid_config_is_actually_validated(env, tmp_path, monkeypatch):
     monkeypatch.setattr(module.subprocess, "run", run)
     assert module.validate(env, config) is None
     assert calls[-1][0][0][1] == "validate"
+    assert calls[-1][0][0][0] == "/usr/local/bin/caddy"
     assert calls[-1][1]["capture_output"] is True
 
 
