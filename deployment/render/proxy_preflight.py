@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+CADDY_BINARY = "/usr/local/bin/caddy"
+
 
 def input_error(env):
     port = env.get("PORT", "")
@@ -59,7 +61,7 @@ def validate(env, config=Path("/app/Caddyfile")):
             return "state_directory_unwritable"
     try:
         version = subprocess.run(
-            ["caddy", "version"],
+            [CADDY_BINARY, "version"],
             env=env,
             capture_output=True,
             text=True,
@@ -76,7 +78,14 @@ def validate(env, config=Path("/app/Caddyfile")):
             file=sys.stderr,
         )
         result = subprocess.run(
-            ["caddy", "validate", "--config", str(config), "--adapter", "caddyfile"],
+            [
+                CADDY_BINARY,
+                "validate",
+                "--config",
+                str(config),
+                "--adapter",
+                "caddyfile",
+            ],
             env=env,
             capture_output=True,
             text=True,
