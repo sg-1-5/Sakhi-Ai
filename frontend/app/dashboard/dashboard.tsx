@@ -234,7 +234,7 @@ export default function Dashboard() {
     <aside className="sidebar" aria-label="Dashboard navigation">
       <Link href="/dashboard" className="sidebar-brand"><span className="brand-mark">✦</span><span>Sakhi <strong>AI</strong></span></Link>
       <p className="sidebar-caption">YOUR SPACE</p>
-      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a><a href="#calendar"><span aria-hidden="true">▦</span> Calendar &amp; stats</a><a href="#observations">Observations</a>{!demoMode && <Link href="/notifications"><span aria-hidden="true">◉</span> Reminders demo</Link>}{!demoMode && <Link href="/chat"><span aria-hidden="true">✦</span> Chat demo</Link>}</nav>
+      <nav className="side-links" aria-label="Sections"><a className="active" href="#overview"><span aria-hidden="true">◫</span> Overview</a><a href="#history"><span aria-hidden="true">◷</span> Cycle history</a><a href="#calendar"><span aria-hidden="true">▦</span> Calendar &amp; stats</a><a href="#observations">Observations</a>{!demoMode && <Link href="/notifications"><span aria-hidden="true">◉</span> Reminders demo</Link>}<Link href="/chat"><span aria-hidden="true">✦</span> Chat demo</Link></nav>
       <div className="sidebar-bottom"><p>Your records are for your own reference. No medical conclusions are made here.</p><button type="button" className="text-button" onClick={signOut} disabled={busy}>Sign out <span aria-hidden="true">↗</span></button></div>
     </aside>
     <main className="dashboard-main" id="overview">
