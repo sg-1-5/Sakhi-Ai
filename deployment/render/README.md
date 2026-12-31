@@ -35,7 +35,22 @@ At the HTTPS URL, verify: unauthenticated application requests return 401; autho
 
 ### Startup and readiness diagnostics
 
-Caddy validates its configuration and binds `0.0.0.0:$PORT` while Next.js and FastAPI start on loopback. The public port no longer waits for a pair of one-second probes. The supervisor exits if any child exits and identifies the component using a fixed diagnostic. A rejected Caddy configuration produces `component=proxy status=configuration_invalid` without dumping its substituted secrets.
+Caddy configuration is checked before starting Next.js or FastAPI, avoiding concurrent application cold starts during validation. After successful validation it binds `0.0.0.0:$PORT` while the applications start on loopback. The public port does not wait for application readiness. The supervisor exits if any child exits and identifies the component using a fixed diagnostic.
+
+The proxy preflight requires an unquoted numeric port, a single-token tester username (`A-Z`, `a-z`, digits, underscore, dot, at sign or hyphen; maximum 64 characters), and exactly one unquoted 60-character bcrypt hash. Do not double dollar signs, include terminal output, or paste line breaks in Render fields. Configuration and data directories must be writable by the non-root image user. The preflight checks actual file access, logs the numeric Caddy version and UID, then captures Caddy validation output privately. It never prints the raw substituted error. On a validation subprocess failure it prints the exit code and a fixed classification.
+
+| Diagnostic status | Action |
+| --- | --- |
+| `port_invalid` / `port_conflicts_with_local_listener` | Use Render's numeric port without quotes; do not use local ports 3000/8000. |
+| `tester_username_invalid` | Use a single supported username such as `sakhi-tester`. |
+| `tester_bcrypt_format_invalid` | Supply only the raw Caddy bcrypt hash, without quotes, doubled dollars or whitespace. |
+| `caddyfile_unreadable` / `state_directory_unwritable` | Inspect non-root file ownership and image XDG defaults; do not run the service as root. |
+| `unsupported_config_directive_or_module` / `caddyfile_syntax_invalid` | Compare the reported Caddy version and image revision with the tested build. |
+| `caddy_validation_terminated_by_signal` | Inspect the numeric signal and Render resource/termination events. |
+| `caddy_validation_timeout` / `caddy_execution_failed` / `caddy_binary_start_failed` | Inspect runtime compatibility and resource pressure. |
+| `caddy_validation_failed` | Unrecognized captured Caddy error; requires a focused secure investigation, not a guessed credential reset. |
+
+The original `configuration_invalid` message does not identify a root cause. Do not claim a hosted cause solely from a local malformed-input reproduction. If expected formats pass but validation still fails remotely, collect only the fixed diagnostics, Caddy version, exit code and deployment revision for review. Never post hashes, database URLs or raw substituted Caddy errors.
 
 Set Render's health check to `/health`. Caddy forwards that path to the backend's `/ready` handler. Before the backend starts this can return a proxy error; after startup, it returns 503 with a fixed backend-configuration, database, or frontend component until ready, and 200 only when all checks succeed. The database check uses the restricted runtime credentials, a three-second connection timeout and two-second statement timeout, checks required tables and `btree_gist`, and rejects elevated role permissions. The frontend request has a five-second timeout. Probe exceptions and connection details are never logged; only component/status transitions are logged. These checks do not replace running Alembic and checking the migration revision through the migration role, nor do they constitute clinical or deployment approval.
 
