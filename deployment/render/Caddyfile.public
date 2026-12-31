@@ -1,0 +1,38 @@
+{
+    auto_https off
+    admin off
+    log default {
+        format filter {
+            wrap json
+            fields {
+                request delete
+            }
+        }
+    }
+}
+
+:{$PORT} {
+    bind 0.0.0.0
+    header X-Robots-Tag "noindex, nofollow"
+
+    handle /health {
+        rewrite * /ready
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    @publicAPI path_regexp ^/api/v1/(auth/(register|login|session)|cycles|periods(/[0-9a-fA-F-]{36}(/end)?)?|(symptoms|bleeding)(/[0-9a-fA-F-]{36})?|consents)$
+    handle @publicAPI {
+        request_body {
+            max_size 4KB
+        }
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    @blocked path /api /api/* /internal /internal/* /ready /docs /redoc /openapi.json
+    handle @blocked {
+        respond 403
+    }
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}

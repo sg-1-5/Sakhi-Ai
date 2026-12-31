@@ -5,6 +5,8 @@ import DemoLayout from "../demo-layout";
 import { delayedPreviewReply, type DemoCitation, type DemoLanguage } from "../../lib/demo-chat";
 
 type ChatMessage = { id: number; role: "user" | "assistant"; text: string; citations: DemoCitation[] };
+import { publicPrototype } from "../../lib/prototype";
+
 const suggestions = ["What can this preview do?", "How are my records protected?", "Where can I find my cycle history?"];
 
 function ChatPreview() {
@@ -59,7 +61,7 @@ function ChatPreview() {
     </div>
     {error && <div role="alert" className="notice error">{error} {lastQuestion && <button type="button" className="text-button" onClick={() => void ask(lastQuestion, false)}>Retry</button>}</div>}
     <div className="chat-suggestions" aria-label="Suggested questions">{suggestions.map(question => <button type="button" key={question} disabled={loading} onClick={() => void ask(question)}>{question}</button>)}</div>
-    {process.env.NEXT_PUBLIC_SAKHI_DEMO_MODE === "true" ? <p className="field-help">Choose a suggested question. Free-text messages are disabled in the synthetic demo.</p> : <form onSubmit={submit} className="chat-composer"><label htmlFor="chat-question">Your message</label><div><textarea id="chat-question" value={draft} onChange={event => setDraft(event.target.value)} maxLength={500} rows={3} placeholder="Ask about this preview…" /><button className="button button-primary" disabled={loading || !draft.trim()}>Send</button></div><p className="field-help">Avoid entering personal health information. This page provides no diagnosis or personalized advice.</p></form>}
+    {(publicPrototype || process.env.NEXT_PUBLIC_SAKHI_DEMO_MODE === "true") ? <p className="field-help">Choose a suggested question. Free-text messages are disabled in the synthetic demo.</p> : <form onSubmit={submit} className="chat-composer"><label htmlFor="chat-question">Your message</label><div><textarea id="chat-question" value={draft} onChange={event => setDraft(event.target.value)} maxLength={500} rows={3} placeholder="Ask about this preview…" /><button className="button button-primary" disabled={loading || !draft.trim()}>Send</button></div><p className="field-help">Avoid entering personal health information. This page provides no diagnosis or personalized advice.</p></form>}
   </section>;
 }
 

@@ -11,6 +11,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.access_log import install_history_access_log_redaction
 from app.config import SettingsConfigurationError, get_settings
+from app.prototype import allowed_prototype_write
 from app.readiness import readiness
 from app.routes_auth import router as auth_router
 from app.routes_consents import router as consents_router
@@ -32,8 +33,11 @@ app.add_api_route("/ready", readiness, methods=["GET"], include_in_schema=False)
 async def restrict_demo_writes(request: Request, call_next):
     try:
         demo = TypeAdapter(bool).validate_python(os.getenv("SAKHI_DEMO_MODE", "false"))
-        if demo:
-            demo = get_settings().sakhi_demo_mode
+        prototype = TypeAdapter(bool).validate_python(
+            os.getenv("SAKHI_PUBLIC_PROTOTYPE", "false")
+        )
+        if demo or prototype:
+            get_settings()
     except (SettingsConfigurationError, ValidationError):
         return JSONResponse(
             status_code=503,
@@ -64,6 +68,18 @@ async def restrict_demo_writes(request: Request, call_next):
                 "error": {
                     "code": "demo_read_only",
                     "message": "Synthetic demo is read-only.",
+                },
+                "request_id": str(uuid.uuid4()),
+            },
+        )
+    if prototype and not await allowed_prototype_write(request):
+        return JSONResponse(
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+            content={
+                "error": {
+                    "code": "prototype_fixture_required",
+                    "message": "Use a fictional example.",
                 },
                 "request_id": str(uuid.uuid4()),
             },
