@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -36,6 +36,8 @@ from app.medical_knowledge import (
     validate_grounded_answer,
 )
 from app.rag_fixtures import synthetic_documents
+
+APPROVAL_REFERENCE = datetime(2026, 12, 31, 12, tzinfo=UTC)
 
 
 def _approved_doc(
@@ -168,7 +170,7 @@ def test_medical_source_registry_rejects_forged_chunk_body_and_identity():
         approval_expires_at=datetime(2027, 1, 1, tzinfo=UTC),
         state=DocumentState.APPROVED,
     )
-    registry = MedicalSourceRegistry((governed,))
+    registry = MedicalSourceRegistry((governed,), clock=lambda: APPROVAL_REFERENCE)
     trusted = trusted.model_copy(
         update={
             "clinical_review": ClinicalReviewStatus.APPROVED,
@@ -219,7 +221,13 @@ def test_governed_registry_exact_hash_expiry_withdrawal_and_stale_index():
     # The governed registry evaluates existing source-qualified index entries.
     index = InMemoryKnowledgeIndex(chunks, None, eligibility=registry.eligible_chunk)
     assert index.keyword_search("synthetic educational label")
-    now[0] = datetime(2026, 12, 24, tzinfo=UTC)
+    expiry = datetime(2026, 12, 24, tzinfo=UTC)
+    now[0] = expiry - timedelta(microseconds=1)
+    assert (
+        registry.state("synthetic_eval", "eval-cycles", "fixture-v1")
+        == DocumentState.APPROVED
+    )
+    now[0] = expiry
     assert (
         registry.state("synthetic_eval", "eval-cycles", "fixture-v1")
         == DocumentState.EXPIRED
@@ -256,7 +264,7 @@ def test_governed_registry_rejects_mutable_version_replacement():
         approval_expires_at=datetime(2027, 1, 1, tzinfo=UTC),
         state=DocumentState.APPROVED,
     )
-    registry = MedicalSourceRegistry((item,))
+    registry = MedicalSourceRegistry((item,), clock=lambda: APPROVAL_REFERENCE)
     with pytest.raises(ValueError, match="immutable"):
         registry.register(item.model_copy(update={"content": "changed content"}))
     with pytest.raises(ValueError, match="new document version"):
