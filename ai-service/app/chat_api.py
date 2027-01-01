@@ -63,6 +63,7 @@ async def require_chat_delegation(request: Request) -> TrustedChatContext:
             "forbidden": (403, "The delegation does not allow chat."),
             "token_replayed": (409, "The service delegation was already used."),
             "unavailable": (503, "Chat authorization is unavailable."),
+            "invalid_input": (422, "The chat request is invalid."),
         }[error.code]
         raise ChatHTTPError(status, error.code, message) from None
 

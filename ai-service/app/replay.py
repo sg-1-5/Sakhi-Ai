@@ -11,6 +11,13 @@ class Reservation(Enum):
 
 
 class ReplayStore(Protocol):
+    """Atomic reservation seam; production implementations must be durable/shared.
+
+    `InMemoryReplayStore` below is for isolated tests only. A production adapter
+    must implement this operation as one atomic insert/reservation and fail closed
+    when its backing store is unavailable.
+    """
+
     def reserve(
         self, issuer: str, token_id: UUID, *, expires_at: int, now: float
     ) -> Reservation:

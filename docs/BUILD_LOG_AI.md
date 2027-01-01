@@ -1799,3 +1799,20 @@ Addressed the two reproduced findings against the requested reviewed head `67f81
 | `git diff --check` | Passed. |
 
 Deadline behavior was not changed. This Linux run does not replace Person 2's native Windows verification of the six deadline cases. No shared contracts, platform-owned files, Person 2 worktrees, real-data path, commit, push, merge or deployment were changed. The AI-owned changes are ready for PR #27 re-review.
+
+### Sprint 8A · Request-bound delegation preparation · 2027-01-01
+
+Added an AI-only `RequestBoundDelegationVerifier` alongside the existing verifier. It reuses the existing RSA key allowlist, signature/header validation, time checks and `ReplayStore` seam, then validates request ID, conversation ID, `ai_chat` purpose, sorted/unique consent revision vector, HTTP method/path, SHA-256 of exact body bytes, strict request JSON and exact idempotency-key binding before replay reservation. The validated body conversation ID must match the signed claim. Persistent chat requires `ai_chat` and `conversation_retention`, both at the currently ratified `v1` policy version. It returns a trusted context with identity excluded from `repr`. The claim names and consent entry representation are explicitly an AI-side draft for Person 2 coordination; no shared contract was changed and no current route or normal startup installs this verifier. The existing bounded in-memory replay implementation remains test-only; a shared durable PostgreSQL adapter is still a Person 2/platform integration dependency. The replay protocol now states the atomic, durable/shared production requirement.
+
+No chat idempotency persistence, live consent recheck, backend route, frontend flow, cross-service signer, durable replay adapter, provider change or runtime activation was added. Existing deterministic mock handling remains the runtime default. Request-bound tests use only an in-process generated RSA key and fictional payload bytes. The two source-governance failures in the first full run were reproduced as clock-dependent synthetic fixtures: each registry used its real default clock against an approval expiring at 2027-01-01. Tests now inject an explicit synthetic reference clock. Production expiry enforcement was not changed. The expiry regression checks eligibility one microsecond before expiry and rejection at the exact expiry instant.
+
+| Check | Actual result |
+|---|---|
+| Focused source-governance and delegation/chat/body regressions: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider tests/test_medical_knowledge.py tests/test_request_bound_delegation.py tests/test_delegation.py tests/test_chat.py tests/test_request_body.py` | **160 passed**. |
+| Full AI suite: `python -W error::DeprecationWarning -m pytest -q -p no:cacheprovider -o faulthandler_timeout=20` | **660 passed** in 6.69 s. |
+| Shared contract tests: `python -m unittest discover -s contracts -v` from repository root | **5 passed**. No shared contract files changed. |
+| `python -m ruff check .` | Passed. |
+| Changed Python `ruff format --check` | **5 files already formatted**. |
+| `git diff --check` | Passed. |
+
+`ai-service/SPRINT_8A_INTERFACE_DRAFT.md` records the proposed JWT names and types, consent vector, replay protocol, byte serialization, validation order and sanitized error mapping. Person 2 coordination still required before activation: confirm the draft claim names/consent entry schema; approve the conversation-ID body requirement; define current-consent/lease rechecks and response-release handshake; provide the durable PostgreSQL `ReplayStore` adapter and restricted role; and own atomic chat idempotency receipts/replay outcomes. Joint review is required before runtime wiring. No cross-service contract test or signed end-to-end mock request is claimed because Person 2's signer, proxy, current-consent checks and durable adapter are not present in this AI-only change. No real data, external provider, deployment, commit or push was used.
